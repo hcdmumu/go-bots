@@ -1,0 +1,83 @@
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { checkAntigravity } from '../src/harness/antigravity-acp.ts'
+import { antigravitySessionInfo, detectNativeSessionMeta } from '../src/harness/native-sessions.ts'
+import type { ResolvedProfile } from '../src/harness/types.ts'
+
+describe('Antigravity native session checks', () => {
+  let root: string
+  let home: string
+  let profile: ResolvedProfile
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'go-bots-agy-test-'))
+    home = join(root, 'antigravity')
+    mkdirSync(home, { recursive: true })
+    profile = {
+      provider: 'antigravity',
+      command: 'agy',
+      home,
+      revision: 'test',
+    }
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('accepts newly created CLI sessions indexed in conversation_summaries.db before .pb/brain files exist', async () => {
+    const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT '',
+        app_data_dir TEXT NOT NULL DEFAULT ''
+      );
+    `)
+    db.prepare(
+      'INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status, app_data_dir) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      '7ee6892e-4025-4630-9b6c-1ff4c846e3fb',
+      'Who Are You',
+      JSON.stringify(['file:///Users/demo/default-bots', 'file:///Users/demo/ec_dw']),
+      'CASCADE_RUN_STATUS_IDLE',
+      'antigravity',
+    )
+    db.close()
+
+    // No conversations/<id>.pb or brain/<id> on disk yet, yet checkAntigravity should succeed immediately
+    await expect(
+      checkAntigravity(profile, '7ee6892e-4025-4630-9b6c-1ff4c846e3fb', '/Users/demo/ec_dw'),
+    ).resolves.toBeUndefined()
+
+    const meta = await detectNativeSessionMeta(profile, '7ee6892e-4025-4630-9b6c-1ff4c846e3fb')
+    expect(meta).toEqual({
+      directory: '/Users/demo/default-bots',
+      title: 'Who Are You',
+    })
+  })
+
+  it('ignores DB summary rows belonging to a different app_data_dir when no local files exist', () => {
+    const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT '',
+        app_data_dir TEXT NOT NULL DEFAULT ''
+      );
+    `)
+    db.prepare(
+      'INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status, app_data_dir) VALUES (?, ?, ?, ?, ?)',
+    ).run('11111111-1111-4111-8111-111111111111', 'Other', '["file:///tmp"]', 'IDLE', 'antigravity-other')
+    db.close()
+
+    expect(antigravitySessionInfo(home, '11111111-1111-4111-8111-111111111111')).toBeUndefined()
+  })
+})

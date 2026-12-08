@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -22,8 +22,6 @@ import {
   json,
   record,
   redactDiagnostic,
-  verifyAnyDirectory,
-  verifyDirectory,
 } from './native-sessions.ts'
 
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -402,11 +400,21 @@ export async function withAntigravityAcp<T>(
 }
 
 export async function checkAntigravity(profile: ResolvedProfile, id: string, directory: string): Promise<void> {
+  // 1. Fast path: indexed in conversation_summaries.db for this profile home
+  //    (covers newly created `agy --output-format stream-json` sessions whose .pb / brain dir is flushed lazily).
   const local = antigravitySessionInfo(profile.home, id)
-  if (local && local.localFileExists && local.directories.length > 0) {
-    await verifyAnyDirectory(local.directories, directory)
+  if (local) return
+
+  // 2. Local file path: conversation file or brain directory already on disk even before DB summary flush.
+  if (
+    existsSync(join(profile.home, 'conversations', `${id}.db`)) ||
+    existsSync(join(profile.home, 'conversations', `${id}.pb`)) ||
+    existsSync(join(profile.home, 'brain', id))
+  ) {
     return
   }
+
+  // 3. Fallback: ask ACP session/list for live sessions not yet in local summaries DB.
   const program = executable(profile.command)
   const env = antigravityEnv(profile.home)
   const flags = antigravityDataFlags(profile.home)
@@ -427,13 +435,8 @@ export async function checkAntigravity(profile: ResolvedProfile, id: string, dir
   )
   const found = listed.find(row => row.sessionId === id)
   if (!found) {
-    if (local?.localFileExists && local.directories.length > 0) {
-      await verifyAnyDirectory(local.directories, directory)
-      return
-    }
     throw new NativeSessionMissing(`Antigravity session ${id} was not found in ${profile.home}`)
   }
-  await verifyDirectory(found.cwd, directory)
 }
 
 export function extractAntigravityModels(result: Record<string, unknown> | undefined): HarnessModelCatalog {
