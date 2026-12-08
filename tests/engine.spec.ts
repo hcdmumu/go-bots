@@ -314,12 +314,14 @@ describe('BotRuntime engine', () => {
         boundSession: {
           harness: 'antigravity',
           sessionId: 'bot-default-session',
+          name: 'Bot 主研发会话',
           directory: '/tmp',
         },
         chatOverrides: {
           oc_special_group: {
             harness: 'antigravity',
             sessionId: 'group-override-session',
+            name: '专项排障会话',
             directory: '/var',
           },
         },
@@ -400,5 +402,8 @@ describe('BotRuntime engine', () => {
     expect(recordedTurns[1]?.sessionId).toBe('bot-default-session')
     expect(recordedTurns[1]?.directory).toBe('/tmp')
     expect(recordedTurns[2]?.sessionId).toBeUndefined()
+    const sessions = runtime.listBotSessions(bot.config.id)
+    expect(sessions.some(s => s.title === '群绑定 · Special (专项排障会话)')).toBe(true)
+    expect(sessions.some(s => s.title === 'Bot 绑定 · Bot 主研发会话')).toBe(true)
   })
 })

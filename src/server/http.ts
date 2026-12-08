@@ -339,8 +339,8 @@ async function handleApi(
 
     if (pathname === '/api/harnesses/validate-session' && method === 'POST') {
       const bound = BoundSessionSchema.parse(await readJsonBody(req))
-      await runtime.validateBoundSession(bound)
-      sendJson(res, 200, { ok: true })
+      const result = await runtime.validateBoundSession(bound)
+      sendJson(res, 200, result)
       return
     }
 

@@ -217,6 +217,7 @@ export async function dshHistory(
 
 export interface AntigravitySessionInfo {
   id: string
+  title: string
   directories: string[]
   status: string
   appDataDir: string
@@ -255,14 +256,15 @@ export function antigravitySessionInfo(home: string, id: string): AntigravitySes
   try {
     db = new DatabaseSync(dbPath, { readOnly: true })
     const row = db
-      .prepare('SELECT workspace_uris, status, app_data_dir FROM conversation_summaries WHERE conversation_id = ?')
-      .get(id) as { workspace_uris?: unknown; status?: unknown; app_data_dir?: unknown } | undefined
+      .prepare('SELECT title, workspace_uris, status, app_data_dir FROM conversation_summaries WHERE conversation_id = ?')
+      .get(id) as { title?: unknown; workspace_uris?: unknown; status?: unknown; app_data_dir?: unknown } | undefined
     if (!row) return undefined
     const appDataDir = typeof row.app_data_dir === 'string' ? row.app_data_dir : ''
     const expectedDir = basename(home)
     if (!localFileExists && appDataDir && appDataDir !== expectedDir) return undefined
     return {
       id,
+      title: typeof row.title === 'string' ? row.title.trim() : '',
       directories: parseWorkspaceUris(row.workspace_uris),
       status: typeof row.status === 'string' ? row.status : '',
       appDataDir,

@@ -9,9 +9,13 @@
    - 同一 Bot 下的其他群和私聊不受影响，继续按第 2、3 级策略执行。
 2. **Bot 默认绑定特定会话（`sessionPolicy.mode === "bound"`，次优先级）**
    - 未命中群绑定时，若 Bot 开启了默认会话绑定，所有发往该 Bot 的消息串行续跑该指定原生会话。
-   - 保存前可在面板点击「校验会话」（调用 `POST /api/harnesses/validate-session`）确认目标原生会话存在且目录一致。
+   - 绑定支持可选的「会话名称（`name`）」方便记忆；保存前点击「校验会话」（调用 `POST /api/harnesses/validate-session`）可确认目标原生会话存在且目录一致，并对 Antigravity 自动回填原生标题。
 3. **新建独立会话上下文（`sessionPolicy.mode === "isolated"`，兜底默认）**
    - 既未命中群绑定、也未开启 Bot 绑定时，每个新的飞书话题（`chatId:rootId`）或私聊线程都会在 `boundProject || botDir` 下自动新建独立原生会话，同线程后续回复自动续跑该会话。
+
+> **为什么需要「会话原工作目录（`directory`）」？**
+> 1. **运行时工作目录（`cwd`）**：实际执行 Agent CLI 时，子进程会以该目录作为 `cwd` 启动，Agent 执行终端命令或读写相对路径文件都会在该目录下进行；
+> 2. **CLI 定位与恢复依据**：Claude Code、Codex、DSH 都依赖创建时的 `cwd` 定位会话存储路径或校验恢复一致性，Antigravity 也会在校验与 ACP 回退恢复时使用该目录。
 
 ## 本地 HTTP API 参考
 

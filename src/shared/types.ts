@@ -44,6 +44,7 @@ export type HarnessConfig = z.infer<typeof HarnessConfigSchema>
 export const BoundSessionSchema = z.object({
   harness: HarnessProviderSchema,
   sessionId: NativeSessionIdSchema,
+  name: z.string().trim().max(120).optional(),
   directory: AbsolutePathSchema,
   command: CommandNameSchema.optional(),
   home: AbsolutePathSchema.optional(),

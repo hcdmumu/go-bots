@@ -110,7 +110,10 @@ export const api = {
   discoverModels: (input: { provider: HarnessProvider; command?: string; home?: string; modelProvider?: string }) =>
     request<HarnessModelCatalog>('/api/harnesses/models', { method: 'POST', body: JSON.stringify(input) }),
   validateBoundSession: (bound: BoundSession) =>
-    request<{ ok: boolean }>('/api/harnesses/validate-session', { method: 'POST', body: JSON.stringify(bound) }),
+    request<{ ok: boolean; title?: string; directory?: string }>('/api/harnesses/validate-session', {
+      method: 'POST',
+      body: JSON.stringify(bound),
+    }),
   listAntigravityProjects: () =>
     request<{ projects: { id: string; label: string; workspaceDir: string; conversationCount: number }[] }>(
       '/api/harnesses/antigravity/projects',

@@ -17,7 +17,7 @@ import { FeishuReceiverPool } from '../feishu/pool.ts'
 import { createNativeHarnesses } from '../harness/adapters.ts'
 import { closeAntigravityPools } from '../harness/antigravity-acp.ts'
 import { closeCodexPools } from '../harness/codex-server.ts'
-import { listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
+import { antigravitySessionInfo, listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
 import type { HarnessRegistry } from '../harness/types.ts'
 import { ensureAppDirs, type AppPaths } from '../infra/paths.ts'
 import { truncatePreview } from '../infra/text.ts'
@@ -204,9 +204,20 @@ export class BotRuntime extends EventEmitter {
     return this.harnesses.models(profile, options?.modelProvider)
   }
 
-  async validateBoundSession(bound: BoundSession): Promise<void> {
+  async validateBoundSession(bound: BoundSession): Promise<{ ok: true; title?: string; directory?: string }> {
     const profile = await this.harnesses.resolveProfile(bound.harness, bound.command, bound.home)
     await this.harnesses.checkSession(profile, bound.sessionId, bound.directory)
+    if (bound.harness === 'antigravity') {
+      const info = antigravitySessionInfo(profile.home, bound.sessionId)
+      if (info) {
+        return {
+          ok: true,
+          ...(info.title ? { title: info.title } : {}),
+          ...(info.directories[0] ? { directory: info.directories[0] } : {}),
+        }
+      }
+    }
+    return { ok: true }
   }
 
   async listAntigravityProjects(): Promise<AntigravityProjectInfo[]> {
@@ -538,7 +549,15 @@ export class BotRuntime extends EventEmitter {
       const boundThreadKey = `bound:${boundTarget.harness}:${boundTarget.sessionId}`
       sessionRecord = this.store.getSessionByThread(bot.id, boundThreadKey)
       if (!sessionRecord) {
-        const titlePrefix = resolvedBinding.scope === 'group' ? '群绑定会话' : 'Bot 绑定会话'
+        const boundLabel = boundTarget.name?.trim()
+        const sessionTitle =
+          resolvedBinding.scope === 'group'
+            ? boundLabel
+              ? `群绑定 · ${chatName} (${boundLabel})`
+              : `群绑定会话 · ${chatName}`
+            : boundLabel
+              ? `Bot 绑定 · ${boundLabel}`
+              : `Bot 绑定会话 · ${bot.name}`
         sessionRecord = this.store.createSession({
           botId: bot.id,
           source: 'feishu',
@@ -548,7 +567,7 @@ export class BotRuntime extends EventEmitter {
           chatType: message.chatType,
           threadKey: boundThreadKey,
           rootMessageId: message.rootId ?? message.messageId,
-          title: `${titlePrefix} · ${resolvedBinding.scope === 'group' ? chatName : bot.name}`,
+          title: sessionTitle,
           originUserId: message.senderOpenId,
           originUserName: senderName,
           harness: boundTarget.harness,
