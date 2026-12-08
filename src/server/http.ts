@@ -344,6 +344,12 @@ async function handleApi(
       return
     }
 
+    if (pathname === '/api/harnesses/antigravity/projects' && method === 'GET') {
+      const projects = await runtime.listAntigravityProjects()
+      sendJson(res, 200, { projects })
+      return
+    }
+
     // --- Feishu Connectors ---
     if (pathname === '/api/connectors' && method === 'GET') {
       sendJson(res, 200, { connectors: await runtime.listConnectors() })

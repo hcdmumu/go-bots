@@ -6,7 +6,7 @@
 
 | Harness ID | 默认命令 | 默认数据目录 | 环境变量 | 会话续跑与预览 |
 | --- | --- | --- | --- | --- |
-| `antigravity` | `agy` | `~/.gemini/antigravity` | `ANTIGRAVITY_HOME` | 通过 ACP 连接池运行与续跑；优先读取本地 `transcript.jsonl` |
+| `antigravity` | `agy` | `~/.gemini/antigravity` | `ANTIGRAVITY_HOME` | 默认通过 `agy --output-format stream-json` 直连 Antigravity 共享后台（支持 `--project` 自动/手动归属到指定项目、`--resume` 实时刷新客户端，并用 `agy conversations clean -y` 同步清理）；优先读取本地 `transcript.jsonl` |
 | `codex` | `codex` | `~/.codex` | `CODEX_HOME` | `codex exec` / `codex exec resume`；被其他客户端占锁时自动走 `codex queue` 转发；通过 App Server 读取历史 |
 | `claude` | `claude` | `~/.claude` | `CLAUDE_CONFIG_DIR` | `claude --print --output-format stream-json` / `--resume`；直接解析本地 JSONL 对话主链 |
 | `dsh` | `dsh` | `~/.dsh` | `DSH_HOME` | `dsh --profile headless --json` / `--session-id`；支持 `.jsonl` 与 `.jsonl.zstd` 历史读取 |
@@ -28,9 +28,9 @@
 
 | 权限档位 | Antigravity | Codex | Claude Code | DSH |
 | --- | --- | --- | --- | --- |
-| `full-access`（默认） | `--dangerously-skip-permissions` + 自动批准权限请求 | `sandbox_mode="danger-full-access"`, `approval_policy="never"` | `--permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}'` | `DSH_PERMISSION_MODE=danger-full-access` |
-| `workspace-write` | 不带 skip-permissions 标志，自动批准常规请求 | `sandbox_mode="workspace-write"`, `approval_policy="never"` | `--permission-mode acceptEdits` | `DSH_PERMISSION_MODE=workspace-write` |
-| `read-only` | 切换为 `plan` 模式，拒绝修改类权限请求 | `sandbox_mode="read-only"`, `approval_policy="never"` | `--permission-mode plan` | `DSH_PERMISSION_MODE=read-only` |
+| `full-access`（默认） | `--dangerously-skip-permissions` | `sandbox_mode="danger-full-access"`, `approval_policy="never"` | `--permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}'` | `DSH_PERMISSION_MODE=danger-full-access` |
+| `workspace-write` | `--mode accept-edits` | `sandbox_mode="workspace-write"`, `approval_policy="never"` | `--permission-mode acceptEdits` | `DSH_PERMISSION_MODE=workspace-write` |
+| `read-only` | `--mode plan` | `sandbox_mode="read-only"`, `approval_policy="never"` | `--permission-mode plan` | `DSH_PERMISSION_MODE=read-only` |
 
 ## 安全护栏（Safety Guardrails）
 

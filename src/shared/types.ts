@@ -34,6 +34,7 @@ export const HarnessConfigSchema = z.object({
   provider: HarnessProviderSchema.default('antigravity'),
   command: CommandNameSchema.optional(),
   home: AbsolutePathSchema.optional(),
+  project: z.string().trim().min(1).optional(),
   modelProvider: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).optional(),
   reasoningEffort: z.string().trim().min(1).optional(),

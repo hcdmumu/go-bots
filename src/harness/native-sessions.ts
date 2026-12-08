@@ -1,12 +1,14 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createReadStream, existsSync } from 'node:fs'
 import { readdir, realpath, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { executable } from '../infra/executable.ts'
+import { promisify } from 'node:util'
+import { executable, sameDirectory } from '../infra/executable.ts'
 import { redactSecret } from '../infra/text.ts'
 import {
   NativeSessionMissing,
@@ -15,6 +17,8 @@ import {
   type NativeDeleteResult,
   type ResolvedProfile,
 } from './types.ts'
+
+const execFileAsync = promisify(execFile)
 
 export class CodexWriterConflict extends NativeSessionUnavailable {
   constructor(readonly sessionId: string) {
@@ -342,10 +346,81 @@ export async function deleteDshNativeSession(
   return { deletedPaths: [root] }
 }
 
+export interface AntigravityProjectInfo {
+  id: string
+  label: string
+  workspaceDir: string
+  conversationCount: number
+}
+
+export function listAntigravityProjects(home: string): AntigravityProjectInfo[] {
+  const dbPath = join(home, 'conversation_summaries.db')
+  if (!existsSync(dbPath)) return []
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    const rows = db
+      .prepare(
+        `SELECT project_id, workspace_uris, COUNT(*) as cnt
+         FROM conversation_summaries
+         WHERE project_id != '' AND project_id != 'default-cli-project'
+         GROUP BY project_id
+         ORDER BY cnt DESC`,
+      )
+      .all() as Array<{ project_id?: unknown; workspace_uris?: unknown; cnt?: unknown }>
+
+    const projects: AntigravityProjectInfo[] = []
+    for (const row of rows) {
+      const id = typeof row.project_id === 'string' ? row.project_id.trim() : ''
+      if (!id) continue
+      const dirs = parseWorkspaceUris(row.workspace_uris)
+      const primaryDir = dirs[0] ?? ''
+      const name = primaryDir ? basename(primaryDir) : id
+      projects.push({
+        id,
+        label: primaryDir ? `${name} (${primaryDir})` : id,
+        workspaceDir: primaryDir,
+        conversationCount: Number(row.cnt ?? 0),
+      })
+    }
+    return projects
+  } catch {
+    return []
+  } finally {
+    db?.close()
+  }
+}
+
+export function findAntigravityProjectForDirectory(home: string, directory: string): string | undefined {
+  const projects = listAntigravityProjects(home)
+  for (const project of projects) {
+    if (project.workspaceDir && sameDirectory(project.workspaceDir, directory)) {
+      return project.id
+    }
+  }
+  return undefined
+}
+
 export async function deleteAntigravityNativeSession(
   profile: ResolvedProfile,
   id: string,
 ): Promise<NativeDeleteResult> {
+  const defaultHome = join(homedir(), '.gemini', 'antigravity')
+  // Prefer official `agy conversations clean -y <id>` when targeting the default Antigravity home so the running client updates live.
+  if (sameDirectory(profile.home, defaultHome)) {
+    try {
+      const program = executable(profile.command)
+      const { stdout } = await execFileAsync(program, ['conversations', 'clean', '-y', id], {
+        timeout: 10_000,
+      })
+      if (/Deleted\s+1\s+conversation/i.test(stdout)) {
+        return { deletedPaths: [`antigravity:${id}`] }
+      }
+    } catch {
+      // Fall through to direct file cleanup.
+    }
+  }
+
   const candidates = [
     join(profile.home, 'conversations', `${id}.pb`),
     join(profile.home, 'conversations', `${id}.db`),

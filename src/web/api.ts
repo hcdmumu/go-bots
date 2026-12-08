@@ -111,6 +111,10 @@ export const api = {
     request<HarnessModelCatalog>('/api/harnesses/models', { method: 'POST', body: JSON.stringify(input) }),
   validateBoundSession: (bound: BoundSession) =>
     request<{ ok: boolean }>('/api/harnesses/validate-session', { method: 'POST', body: JSON.stringify(bound) }),
+  listAntigravityProjects: () =>
+    request<{ projects: { id: string; label: string; workspaceDir: string; conversationCount: number }[] }>(
+      '/api/harnesses/antigravity/projects',
+    ).then(r => r.projects),
 
   listConnectors: () => request<{ connectors: ConnectorWithRuntime[] }>('/api/connectors').then(r => r.connectors),
   createManagedConnector: (input: { name: string; appId: string; appSecret: string; brand?: 'feishu' | 'lark' }) =>

@@ -27,6 +27,7 @@ export interface ModelSelection {
 export interface TurnRequest {
   profile: ResolvedProfile
   directory: string
+  project?: string
   sessionId?: string
   model?: ModelSelection
   permissionMode: PermissionMode

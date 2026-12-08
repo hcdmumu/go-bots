@@ -1,11 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { once } from 'node:events'
 import { rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
-import { executable, GIT_LOCATION } from '../infra/executable.ts'
+import { executable, GIT_LOCATION, sameDirectory } from '../infra/executable.ts'
 import type { HarnessModelCatalog, PermissionMode } from '../shared/types.ts'
 import {
   NativeSessionMissing,
@@ -17,6 +18,7 @@ import {
 } from './types.ts'
 import {
   antigravitySessionInfo,
+  findAntigravityProjectForDirectory,
   json,
   record,
   redactDiagnostic,
@@ -567,16 +569,142 @@ async function applySessionConfig(
   }
 }
 
-export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
+async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
   const program = executable(turn.profile.command)
   const env = antigravityEnv(turn.profile.home)
 
+  const permissionFlags =
+    turn.permissionMode === 'full-access'
+      ? ['--dangerously-skip-permissions']
+      : turn.permissionMode === 'workspace-write'
+        ? ['--mode', 'accept-edits']
+        : ['--mode', 'plan']
+
+  const projectTarget =
+    !turn.sessionId
+      ? (turn.project?.trim() || findAntigravityProjectForDirectory(turn.profile.home, turn.directory))
+      : undefined
+
+  const fullPrompt =
+    !turn.sessionId && turn.instructions
+      ? `${turn.instructions}\n\n---\n\n${turn.prompt}`
+      : turn.prompt
+
+  const args = [
+    '--output-format',
+    'stream-json',
+    ...permissionFlags,
+    ...(turn.sessionId ? ['--resume', turn.sessionId] : []),
+    ...(projectTarget ? ['--project', projectTarget] : []),
+    ...(turn.model?.model ? ['--model', turn.model.model] : []),
+    ...(turn.model?.reasoningEffort ? ['--effort', turn.model.reasoningEffort] : []),
+    `--print=${fullPrompt}`,
+  ]
+
+  const child = spawn(program, args, {
+    cwd: turn.directory,
+    detached: true,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
+  const kill = (sig: NodeJS.Signals) => {
+    if (child.pid === undefined) return
+    try {
+      process.kill(-child.pid, sig)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
+  let force: ReturnType<typeof setTimeout> | undefined
+  const stop = () => {
+    kill('SIGTERM')
+    force ??= setTimeout(() => kill('SIGKILL'), 2000)
+  }
+  const closed = once(child, 'close').catch((error: unknown) => {
+    throw new ProcessNotStarted('Antigravity could not start', { cause: error })
+  })
+  turn.signal.addEventListener('abort', stop, { once: true })
+  if (turn.signal.aborted) stop()
+
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderr = (stderr + chunk).slice(-4096)
+  })
+
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  let sawSession = false
+  let resultStatus: string | undefined
+  let resultText: string | undefined
+  let resultError: string | undefined
+  const deltas: string[] = []
+
+  const consume = async () => {
+    for await (const line of lines) {
+      const row = json(line)
+      if (!row) continue
+      const cid =
+        (typeof row.conversation_id === 'string' && row.conversation_id) ||
+        (typeof record(row.result)?.conversation_id === 'string' && String(record(row.result)?.conversation_id)) ||
+        (typeof record(row.step_update)?.conversation_id === 'string' && String(record(row.step_update)?.conversation_id))
+      if (cid && !sawSession) {
+        sawSession = true
+        turn.onSession(cid)
+      }
+      if (row.event === 'step_update') {
+        const update = record(row.step_update)
+        if (update?.step_type === 'agent_response' && typeof update.text_delta === 'string') {
+          deltas.push(update.text_delta)
+        }
+      } else if (row.event === 'result') {
+        const res = record(row.result)
+        if (typeof res?.status === 'string') resultStatus = res.status
+        if (typeof res?.response === 'string') resultText = res.response
+        if (typeof res?.error === 'string' && res.error) resultError = res.error
+      }
+    }
+  }
+
+  try {
+    const [[exitCode]] = await Promise.all([closed, consume()])
+    if (turn.signal.aborted) throw new Error('Antigravity turn was stopped or timed out')
+    if (exitCode !== 0 || (resultStatus && resultStatus !== 'SUCCESS')) {
+      const errLines = stderr.trim().split(/\r?\n/).filter(Boolean)
+      const detail = redactDiagnostic(resultError || errLines.findLast(l => /^error:/i.test(l)) || errLines.at(-1))
+      if (detail && /authentication required|unauthenticated|sign in|login required/i.test(detail)) {
+        throw new Error('Antigravity needs a signed-in local account (sign in via Antigravity or `agy`)')
+      }
+      if (detail && /already running|currently running|session.*busy/i.test(detail) && turn.sessionId) {
+        throw new SessionBusyError(`Antigravity session ${turn.sessionId} is currently running`)
+      }
+      throw new Error(`Antigravity execution failed${detail ? `: ${detail}` : ''}`)
+    }
+    return (resultText ?? deltas.join('')).trim()
+  } finally {
+    lines.close()
+    turn.signal.removeEventListener('abort', stop)
+    clearTimeout(force)
+    kill('SIGKILL')
+    await closed.catch(() => {})
+  }
+}
+
+export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
   if (turn.sessionId) {
     const info = antigravitySessionInfo(turn.profile.home, turn.sessionId)
     if (info?.status === 'CASCADE_RUN_STATUS_RUNNING') {
       throw new SessionBusyError(`Antigravity session ${turn.sessionId} is currently running in another client`)
     }
   }
+
+  const defaultHome = join(homedir(), '.gemini', 'antigravity')
+  // Use `agy --output-format stream-json` for the default Antigravity home so conversations join real projects and sync live with Antigravity Client.
+  if (sameDirectory(turn.profile.home, defaultHome)) {
+    return runAntigravityCliPrint(turn)
+  }
+
+  const program = executable(turn.profile.command)
+  const env = antigravityEnv(turn.profile.home)
 
   const args = [
     ...antigravityDataFlags(turn.profile.home),

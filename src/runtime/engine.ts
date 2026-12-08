@@ -17,6 +17,7 @@ import { FeishuReceiverPool } from '../feishu/pool.ts'
 import { createNativeHarnesses } from '../harness/adapters.ts'
 import { closeAntigravityPools } from '../harness/antigravity-acp.ts'
 import { closeCodexPools } from '../harness/codex-server.ts'
+import { listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
 import type { HarnessRegistry } from '../harness/types.ts'
 import { ensureAppDirs, type AppPaths } from '../infra/paths.ts'
 import { truncatePreview } from '../infra/text.ts'
@@ -206,6 +207,11 @@ export class BotRuntime extends EventEmitter {
   async validateBoundSession(bound: BoundSession): Promise<void> {
     const profile = await this.harnesses.resolveProfile(bound.harness, bound.command, bound.home)
     await this.harnesses.checkSession(profile, bound.sessionId, bound.directory)
+  }
+
+  async listAntigravityProjects(): Promise<AntigravityProjectInfo[]> {
+    const profile = await this.harnesses.resolveProfile('antigravity')
+    return listAntigravityProjects(profile.home)
   }
 
   // --- Connectors ---
@@ -684,6 +690,7 @@ export class BotRuntime extends EventEmitter {
       const result = await this.harnesses.runTurn({
         profile,
         directory: session.directory,
+        ...(bot.harness.provider === targetHarness && bot.harness.project ? { project: bot.harness.project } : {}),
         ...(session.nativeSessionId ? { sessionId: session.nativeSessionId } : {}),
         model:
           bot.harness.provider === targetHarness

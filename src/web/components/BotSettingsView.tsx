@@ -61,6 +61,9 @@ export function BotSettingsView({
 
   const [catalog, setCatalog] = useState<HarnessModelCatalog | null>(null)
   const [loadingModels, setLoadingModels] = useState(false)
+  const [agyProjects, setAgyProjects] = useState<
+    { id: string; label: string; workspaceDir: string; conversationCount: number }[]
+  >([])
   const [validatingSession, setValidatingSession] = useState(false)
 
   const [feishuChats, setFeishuChats] = useState<FeishuChatItem[]>([])
@@ -105,6 +108,12 @@ export function BotSettingsView({
   // Auto-discover models whenever bot or selected harness changes.
   useEffect(() => {
     void discoverModels(draft.harness.provider, false)
+    if (draft.harness.provider === 'antigravity') {
+      api
+        .listAntigravityProjects()
+        .then(setAgyProjects)
+        .catch(() => setAgyProjects([]))
+    }
   }, [draft.harness.provider, discoverModels])
 
   const patchDraft = (updater: (prev: BotConfig) => BotConfig) => {
@@ -139,6 +148,7 @@ export function BotSettingsView({
         active: draft.active,
         harness: {
           provider: draft.harness.provider,
+          ...(draft.harness.project?.trim() ? { project: draft.harness.project.trim() } : {}),
           ...(draft.harness.model?.trim() ? { model: draft.harness.model.trim() } : {}),
           ...(draft.harness.reasoningEffort?.trim() ? { reasoningEffort: draft.harness.reasoningEffort.trim() } : {}),
         },
@@ -448,6 +458,32 @@ export function BotSettingsView({
                   </select>
                 </div>
               </div>
+
+              {draft.harness.provider === 'antigravity' && (
+                <div className="field">
+                  <label className="field-label">归属 Antigravity 项目（新建会话不再归入 CLI Project）</label>
+                  <select
+                    className="select"
+                    value={draft.harness.project ?? ''}
+                    onChange={e =>
+                      patchDraft(prev => ({
+                        ...prev,
+                        harness: { ...prev.harness, project: e.target.value || undefined },
+                      }))
+                    }
+                  >
+                    <option value="">自动匹配 Bound project 目录（未匹配时归入 CLI Project）</option>
+                    {draft.harness.project && !agyProjects.some(p => p.id === draft.harness.project) && (
+                      <option value={draft.harness.project}>{draft.harness.project}</option>
+                    )}
+                    {agyProjects.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="group-row">
