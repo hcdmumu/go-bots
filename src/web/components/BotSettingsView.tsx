@@ -1,0 +1,1084 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Brain,
+  CheckCircle2,
+  ChevronRight,
+  Folder,
+  Link2,
+  Plug,
+  RefreshCw,
+  Save,
+  Shield,
+  Smile,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react'
+import type {
+  BotConfig,
+  BotSummary,
+  FeishuChatItem,
+  FeishuMemberItem,
+  HarnessDescriptor,
+  HarnessModelCatalog,
+  HarnessProvider,
+  PermissionMode,
+  UpdateBotInput,
+} from '../../shared/types.ts'
+import { api, type ConnectorWithRuntime } from '../api.ts'
+
+interface Props {
+  summary: BotSummary
+  harnesses: HarnessDescriptor[]
+  connectors: ConnectorWithRuntime[]
+  onUpdate: (id: string, patch: UpdateBotInput) => Promise<void>
+  onDelete: (id: string) => Promise<void>
+  onOpenFile: (relPath: string) => void
+  onOpenConnectors: () => void
+}
+
+export function BotSettingsView({
+  summary,
+  harnesses,
+  connectors,
+  onUpdate,
+  onDelete,
+  onOpenFile,
+  onOpenConnectors,
+}: Props) {
+  const [draft, setDraft] = useState<BotConfig>(summary.config)
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+
+  const [catalog, setCatalog] = useState<HarnessModelCatalog | null>(null)
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [validatingSession, setValidatingSession] = useState(false)
+
+  const [feishuChats, setFeishuChats] = useState<FeishuChatItem[]>([])
+  const [loadingChats, setLoadingChats] = useState(false)
+  const [selectedMemberChatId, setSelectedMemberChatId] = useState('')
+  const [chatMembers, setChatMembers] = useState<FeishuMemberItem[]>([])
+  const [loadingMembers, setLoadingMembers] = useState(false)
+
+  const [manualChatId, setManualChatId] = useState('')
+  const [manualChatName, setManualChatName] = useState('')
+  const [manualWhitelistId, setManualWhitelistId] = useState('')
+  const [manualWhitelistName, setManualWhitelistName] = useState('')
+
+  useEffect(() => {
+    setDraft(summary.config)
+    setDirty(false)
+    setNotice(null)
+    setFeishuChats([])
+    setChatMembers([])
+  }, [summary.config.id, summary.config.updatedAt])
+
+  const discoverModels = useCallback(async (provider: HarnessProvider, notifyResult = false) => {
+    setLoadingModels(true)
+    if (notifyResult) setNotice(null)
+    try {
+      const result = await api.discoverModels({ provider })
+      setCatalog(result)
+      if (notifyResult) {
+        setNotice({ kind: 'success', text: `已获取 ${result.models.length} 个可用模型。` })
+      }
+    } catch (err) {
+      setCatalog(null)
+      if (notifyResult) {
+        setNotice({ kind: 'error', text: `获取模型列表失败：${err instanceof Error ? err.message : String(err)}` })
+      }
+    } finally {
+      setLoadingModels(false)
+    }
+  }, [])
+
+  // Auto-discover models whenever bot or selected harness changes.
+  useEffect(() => {
+    void discoverModels(draft.harness.provider, false)
+  }, [draft.harness.provider, discoverModels])
+
+  const patchDraft = (updater: (prev: BotConfig) => BotConfig) => {
+    setDraft(prev => updater(prev))
+    setDirty(true)
+    setNotice(null)
+  }
+
+  const saveAll = async () => {
+    setSaving(true)
+    setNotice(null)
+    try {
+      const syncedSessionPolicy =
+        draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession
+          ? {
+              ...draft.sessionPolicy,
+              boundSession: {
+                harness: draft.harness.provider,
+                sessionId: draft.sessionPolicy.boundSession.sessionId.trim(),
+                directory: draft.sessionPolicy.boundSession.directory.trim(),
+              },
+            }
+          : {
+              ...draft.sessionPolicy,
+              mode: 'isolated' as const,
+            }
+
+      await onUpdate(draft.id, {
+        name: draft.name,
+        avatar: draft.avatar,
+        description: draft.description,
+        active: draft.active,
+        harness: {
+          provider: draft.harness.provider,
+          ...(draft.harness.model?.trim() ? { model: draft.harness.model.trim() } : {}),
+          ...(draft.harness.reasoningEffort?.trim() ? { reasoningEffort: draft.harness.reasoningEffort.trim() } : {}),
+        },
+        permissionMode: draft.permissionMode,
+        boundProject: draft.boundProject?.trim() ? draft.boundProject.trim() : null,
+        sessionPolicy: syncedSessionPolicy,
+        feishu: draft.feishu,
+      })
+      setDirty(false)
+      setNotice({ kind: 'success', text: '设置已保存并立即生效。' })
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleActiveImmediately = async () => {
+    const nextActive = !draft.active
+    setDraft(prev => ({ ...prev, active: nextActive }))
+    try {
+      await onUpdate(draft.id, { active: nextActive })
+      setNotice({ kind: 'success', text: nextActive ? 'Bot 已激活。' : 'Bot 已暂停。' })
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const verifyBoundSession = async () => {
+    if (!draft.sessionPolicy.boundSession) return
+    setValidatingSession(true)
+    setNotice(null)
+    try {
+      await api.validateBoundSession({
+        harness: draft.harness.provider,
+        sessionId: draft.sessionPolicy.boundSession.sessionId.trim(),
+        directory: draft.sessionPolicy.boundSession.directory.trim(),
+      })
+      setNotice({ kind: 'success', text: '已验证目标原生会话存在且目录一致，可以续跑。' })
+    } catch (err) {
+      setNotice({ kind: 'error', text: `会话校验失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setValidatingSession(false)
+    }
+  }
+
+  const fetchChats = async () => {
+    if (!draft.feishu.connectorId) return
+    setLoadingChats(true)
+    setNotice(null)
+    try {
+      const chats = await api.fetchConnectorChats(draft.feishu.connectorId)
+      setFeishuChats(chats)
+      if (chats[0] && !selectedMemberChatId) setSelectedMemberChatId(chats[0].chatId)
+    } catch (err) {
+      setNotice({ kind: 'error', text: `拉取飞书群失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setLoadingChats(false)
+    }
+  }
+
+  const fetchMembers = async (chatId: string) => {
+    if (!draft.feishu.connectorId || !chatId) return
+    setLoadingMembers(true)
+    setNotice(null)
+    try {
+      const members = await api.fetchConnectorMembers(draft.feishu.connectorId, chatId)
+      setChatMembers(members)
+    } catch (err) {
+      setNotice({ kind: 'error', text: `拉取群成员失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setLoadingMembers(false)
+    }
+  }
+
+  const modelOptions = catalog?.models ?? []
+  const currentModelId = draft.harness.model ?? ''
+  const selectedModelMeta =
+    modelOptions.find(m => m.id === currentModelId) ??
+    (catalog?.defaultModel ? modelOptions.find(m => m.id === catalog.defaultModel) : undefined)
+  const defaultModelLabel = catalog?.defaultModel
+    ? (modelOptions.find(m => m.id === catalog.defaultModel)?.label ?? catalog.defaultModel)
+    : undefined
+  const effortChoices =
+    selectedModelMeta && selectedModelMeta.efforts.length > 0
+      ? selectedModelMeta.efforts
+      : ['low', 'medium', 'high', 'xhigh', 'max']
+  const currentHarnessLabel =
+    harnesses.find(h => h.id === draft.harness.provider)?.label ?? draft.harness.provider
+  const selectedConnector = connectors.find(c => c.id === draft.feishu.connectorId)
+
+  const addGroupRule = (chatId: string, name?: string) => {
+    const cleanId = chatId.trim()
+    if (!cleanId) return
+    if (draft.feishu.groups.some(g => g.chatId === cleanId)) return
+    patchDraft(prev => ({
+      ...prev,
+      feishu: {
+        ...prev.feishu,
+        groups: [...prev.feishu.groups, { chatId: cleanId, name: name?.trim() || undefined, trigger: 'mention' }],
+      },
+    }))
+  }
+
+  const addWhitelistUser = (openId: string, name?: string) => {
+    const cleanId = openId.trim()
+    if (!cleanId) return
+    if (draft.feishu.whoCanAsk.whitelist.some(u => u.openId === cleanId)) return
+    patchDraft(prev => ({
+      ...prev,
+      feishu: {
+        ...prev.feishu,
+        whoCanAsk: {
+          ...prev.feishu.whoCanAsk,
+          mode: prev.feishu.whoCanAsk.mode === 'only_owner' ? 'whitelist' : prev.feishu.whoCanAsk.mode,
+          whitelist: [...prev.feishu.whoCanAsk.whitelist, { openId: cleanId, name: name?.trim() || undefined }],
+        },
+      },
+    }))
+  }
+
+  return (
+    <div className="content-scroll">
+      <div className="settings-container">
+        {notice && <div className={`banner ${notice.kind}`}>{notice.text}</div>}
+
+        {draft.feishu.connectorId &&
+          draft.feishu.whoCanAsk.mode !== 'anyone' &&
+          !draft.feishu.whoCanAsk.ownerOpenId.trim() &&
+          !selectedConnector?.defaultOwnerOpenId && (
+            <div className="banner warn">
+              <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <strong>尚未绑定 Owner：</strong>当前「Who can ask」为
+                {draft.feishu.whoCanAsk.mode === 'only_owner' ? '仅自己' : '白名单'}
+                模式且连接器尚未认主。无需手填 <code>open_id</code>：直接去飞书<strong>私聊该机器人发任意一句话</strong>即可自动认主；也可在下方手动填写或切换为 Anyone。
+              </div>
+            </div>
+          )}
+
+        {draft.feishu.connectorId &&
+          draft.feishu.groups.length === 0 &&
+          !draft.feishu.allowOtherGroups && (
+            <div className="banner warn">
+              <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <strong>尚未配置接收群聊：</strong>当前「指定接收的飞书群」为空且未开启「接收其他已加入群的 @ 消息」，在群里 @ 机器人不会触发（仅私聊生效）。请在下方拉取并添加目标群。
+              </div>
+            </div>
+          )}
+
+        {summary.overlaps.length > 0 && (
+          <div className="banner warn">
+            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <strong>检测到接收范围重叠：</strong>
+              {summary.overlaps.map((o, i) => (
+                <div key={i}>{o.detail}</div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Header Card */}
+        <div className="group-card">
+          <div className="group-row">
+            <div className="row-left" style={{ alignItems: 'center', flex: 1 }}>
+              <div className="bot-avatar" style={{ width: 42, height: 42, fontSize: 22 }}>
+                {draft.avatar}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <input
+                  className="input"
+                  style={{ fontWeight: 600, fontSize: 15, width: '100%', maxWidth: 320 }}
+                  value={draft.name}
+                  onChange={e => patchDraft(prev => ({ ...prev, name: e.target.value }))}
+                />
+                <div className="row-desc mono">{summary.workspaceDir}</div>
+              </div>
+            </div>
+            <div className="row-right">
+              <button className="btn btn-primary" disabled={!dirty || saving} onClick={saveAll}>
+                <Save size={14} />
+                {saving ? '保存中…' : '保存更改'}
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  if (confirm(`确定删除 Bot "${draft.name}" 及其目录与历史记录吗？`)) {
+                    void onDelete(draft.id)
+                  }
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Agent & Permissions */}
+        <div>
+          <div className="section-label">Agent</div>
+          <div className="group-card">
+            <div className="group-row">
+              <div className="row-left">
+                <Bot size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">Harness</div>
+                  <div className="row-desc">一个 Bot 绑定一个执行底层，支持 Antigravity、Codex、Claude Code、DSH</div>
+                </div>
+              </div>
+              <div className="row-right">
+                <select
+                  className="select"
+                  value={draft.harness.provider}
+                  onChange={e => {
+                    const nextProvider = e.target.value as HarnessProvider
+                    setCatalog(null)
+                    patchDraft(prev => ({
+                      ...prev,
+                      harness: { provider: nextProvider },
+                      sessionPolicy: prev.sessionPolicy.boundSession
+                        ? {
+                            ...prev.sessionPolicy,
+                            boundSession: {
+                              ...prev.sessionPolicy.boundSession,
+                              harness: nextProvider,
+                            },
+                          }
+                        : prev.sessionPolicy,
+                    }))
+                  }}
+                >
+                  {harnesses.map(h => (
+                    <option key={h.id} value={h.id}>
+                      {h.label} {h.available ? '' : '(未安装)'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void discoverModels(draft.harness.provider, true)}
+                  disabled={loadingModels}
+                >
+                  <RefreshCw size={13} />
+                  {loadingModels ? '刷新中…' : '刷新模型'}
+                </button>
+              </div>
+            </div>
+
+            <div className="group-row stack">
+              <div className="grid-2">
+                <div className="field">
+                  <label className="field-label">模型 (Model)</label>
+                  <select
+                    className="select"
+                    value={currentModelId}
+                    onChange={e => {
+                      const nextModel = e.target.value || undefined
+                      const nextMeta = modelOptions.find(m => m.id === nextModel)
+                      patchDraft(prev => ({
+                        ...prev,
+                        harness: {
+                          ...prev.harness,
+                          model: nextModel,
+                          reasoningEffort:
+                            prev.harness.reasoningEffort &&
+                            nextMeta &&
+                            nextMeta.efforts.length > 0 &&
+                            !nextMeta.efforts.includes(prev.harness.reasoningEffort)
+                              ? undefined
+                              : prev.harness.reasoningEffort,
+                        },
+                      }))
+                    }}
+                  >
+                    <option value="">
+                      {defaultModelLabel ? `默认（${defaultModelLabel}）` : '默认（跟随账号）'}
+                    </option>
+                    {currentModelId && !modelOptions.some(m => m.id === currentModelId) && (
+                      <option value={currentModelId}>{currentModelId}</option>
+                    )}
+                    {modelOptions.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label className="field-label">思考强度 (Reasoning / Effort)</label>
+                  <select
+                    className="select"
+                    value={draft.harness.reasoningEffort ?? ''}
+                    onChange={e =>
+                      patchDraft(prev => ({
+                        ...prev,
+                        harness: { ...prev.harness, reasoningEffort: e.target.value || undefined },
+                      }))
+                    }
+                  >
+                    <option value="">默认</option>
+                    {draft.harness.reasoningEffort && !effortChoices.includes(draft.harness.reasoningEffort) && (
+                      <option value={draft.harness.reasoningEffort}>{draft.harness.reasoningEffort}</option>
+                    )}
+                    {effortChoices.map(level => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="group-row">
+              <div className="row-left">
+                <Shield size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">Permissions（权限）</div>
+                  <div className="row-desc">
+                    默认 Full Access（最大 Danger 权限，跳过沙箱与确认）；也可降级为工作区可写或只读
+                  </div>
+                </div>
+              </div>
+              <div className="row-right">
+                <select
+                  className="select"
+                  value={draft.permissionMode}
+                  onChange={e => patchDraft(prev => ({ ...prev, permissionMode: e.target.value as PermissionMode }))}
+                >
+                  <option value="full-access">Full Access（Danger 最大权限）</option>
+                  <option value="workspace-write">Workspace Write（工作区可写）</option>
+                  <option value="read-only">Read-only（只读分析）</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="group-row">
+              <div className="row-left">
+                <Activity size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">Active（激活 / 暂停）</div>
+                  <div className="row-desc">
+                    {draft.active ? '当前已激活，正在按接收范围响应飞书消息' : '已暂停，不会响应任何飞书消息'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Toggle Active"
+                className={`toggle ${draft.active ? 'on' : ''}`}
+                onClick={toggleActiveImmediately}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Project & Session Context */}
+        <div>
+          <div className="section-label">Project & Session Context</div>
+          <div className="group-card">
+            <div className="group-row stack">
+              <div className="row-left">
+                <Folder size={16} className="row-icon" />
+                <div style={{ flex: 1 }}>
+                  <div className="row-title">Bound project（绑定工作目录，可选）</div>
+                  <div className="row-desc">留空则以 Bot 自身目录（{summary.workspaceDir}）作为工作区</div>
+                </div>
+              </div>
+              <input
+                className="input mono"
+                placeholder="None (standalone) — 输入绝对路径以绑定到指定代码仓或工作目录"
+                value={draft.boundProject ?? ''}
+                onChange={e => patchDraft(prev => ({ ...prev, boundProject: e.target.value || undefined }))}
+              />
+            </div>
+
+            <div className="group-row stack">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div className="row-left">
+                  <Link2 size={16} className="row-icon" />
+                  <div>
+                    <div className="row-title">会话上下文模式</div>
+                    <div className="row-desc">
+                      默认每个新飞书话题独立新开会话；也可绑定到 {currentHarnessLabel} 的某一个特定原生会话
+                    </div>
+                  </div>
+                </div>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={draft.sessionPolicy.mode}
+                  onChange={e => {
+                    const mode = e.target.value as 'isolated' | 'bound'
+                    patchDraft(prev => ({
+                      ...prev,
+                      sessionPolicy: {
+                        ...prev.sessionPolicy,
+                        mode,
+                        boundSession:
+                          mode === 'bound'
+                            ? {
+                                harness: prev.harness.provider,
+                                sessionId: prev.sessionPolicy.boundSession?.sessionId ?? '',
+                                directory:
+                                  prev.sessionPolicy.boundSession?.directory ??
+                                  prev.boundProject ??
+                                  summary.workspaceDir,
+                              }
+                            : prev.sessionPolicy.boundSession,
+                      },
+                    }))
+                  }}
+                >
+                  <option value="isolated">独立会话上下文（默认按线程新建）</option>
+                  <option value="bound">绑定特定原生会话</option>
+                </select>
+              </div>
+
+              {draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
+                  <div className="field">
+                    <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
+                    <input
+                      className="input mono"
+                      placeholder="输入原生 Session ID（UUID 或 DSH session ID）"
+                      value={draft.sessionPolicy.boundSession.sessionId}
+                      onChange={e =>
+                        patchDraft(prev => ({
+                          ...prev,
+                          sessionPolicy: {
+                            ...prev.sessionPolicy,
+                            boundSession: {
+                              ...prev.sessionPolicy.boundSession!,
+                              harness: prev.harness.provider,
+                              sessionId: e.target.value,
+                            },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">会话原工作目录</label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input mono"
+                        style={{ flex: 1 }}
+                        placeholder="该原生会话创建时的工作目录绝对路径"
+                        value={draft.sessionPolicy.boundSession.directory}
+                        onChange={e =>
+                          patchDraft(prev => ({
+                            ...prev,
+                            sessionPolicy: {
+                              ...prev.sessionPolicy,
+                              boundSession: {
+                                ...prev.sessionPolicy.boundSession!,
+                                harness: prev.harness.provider,
+                                directory: e.target.value,
+                              },
+                            },
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={verifyBoundSession}
+                        disabled={validatingSession || !draft.sessionPolicy.boundSession.sessionId.trim()}
+                      >
+                        <CheckCircle2 size={14} />
+                        {validatingSession ? '校验中…' : '校验会话'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Soul & Memory */}
+        <div>
+          <div className="section-label">Soul and memory</div>
+          <div className="group-card">
+            <div className="group-row clickable" onClick={() => onOpenFile('SOUL.md')}>
+              <div className="row-left">
+                <Smile size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">Soul</div>
+                  <div className="row-desc">编辑 SOUL.md 定义 Bot 的角色、职责与边界</div>
+                </div>
+              </div>
+              <div className="row-right">
+                <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                  SOUL.md
+                </span>
+                <ChevronRight size={15} color="var(--text-dim)" />
+              </div>
+            </div>
+
+            <div className="group-row clickable" onClick={() => onOpenFile('MEMORY.md')}>
+              <div className="row-left">
+                <Brain size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">Memory</div>
+                  <div className="row-desc">查看与编辑 MEMORY.md 及 memory/ 主题文件</div>
+                </div>
+              </div>
+              <div className="row-right">
+                <span style={{ color: 'var(--text-muted)' }}>{summary.memoryFileCount} files</span>
+                <ChevronRight size={15} color="var(--text-dim)" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Feishu Connector & Access Scope */}
+        <div>
+          <div className="section-label">Feishu & Access Scope（飞书连接与使用范围）</div>
+          <div className="group-card">
+            <div className="group-row">
+              <div className="row-left">
+                <Plug size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">连接的飞书机器人</div>
+                  <div className="row-desc">一个飞书机器人可被多个本地 Bot 共享，按各自接收范围分流</div>
+                </div>
+              </div>
+              <div className="row-right">
+                <select
+                  className="select"
+                  value={draft.feishu.connectorId ?? ''}
+                  onChange={e =>
+                    patchDraft(prev => ({
+                      ...prev,
+                      feishu: { ...prev.feishu, connectorId: e.target.value || undefined },
+                    }))
+                  }
+                >
+                  <option value="">未连接</option>
+                  {connectors.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.appId})
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-sm" onClick={onOpenConnectors}>
+                  新建 / 管理
+                </button>
+              </div>
+            </div>
+
+            {/* Who can ask */}
+            <div className="group-row stack">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div className="row-left">
+                  <Users size={16} className="row-icon" />
+                  <div>
+                    <div className="row-title">Who can ask（谁可以和我聊天）</div>
+                    <div className="row-desc">默认仅自己（Only you），可按需给指定用户开通白名单</div>
+                  </div>
+                </div>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={draft.feishu.whoCanAsk.mode}
+                  onChange={e =>
+                    patchDraft(prev => ({
+                      ...prev,
+                      feishu: {
+                        ...prev.feishu,
+                        whoCanAsk: {
+                          ...prev.feishu.whoCanAsk,
+                          mode: e.target.value as 'only_owner' | 'whitelist' | 'anyone',
+                        },
+                      },
+                    }))
+                  }
+                >
+                  <option value="only_owner">Only you（仅自己）</option>
+                  <option value="whitelist">Only you + 白名单用户</option>
+                  <option value="anyone">Anyone（接收范围内的所有人）</option>
+                </select>
+              </div>
+
+              {draft.feishu.whoCanAsk.mode !== 'anyone' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {selectedConnector?.defaultOwnerOpenId && !draft.feishu.whoCanAsk.ownerOpenId.trim() && (
+                    <div className="banner success">
+                      已自动继承飞书连接器默认 Owner：
+                      <strong>
+                        {selectedConnector.defaultOwnerName
+                          ? `${selectedConnector.defaultOwnerName} (${selectedConnector.defaultOwnerOpenId})`
+                          : selectedConnector.defaultOwnerOpenId}
+                      </strong>
+                      （留空即自动使用，无需重复填写）
+                    </div>
+                  )}
+                  <div className="grid-2">
+                    <div className="field">
+                      <label className="field-label">
+                        我的飞书 open_id（Owner{selectedConnector?.defaultOwnerOpenId ? '，留空继承连接器默认' : '，或直接私聊机器人自动认主'}）
+                      </label>
+                      <input
+                        className="input mono"
+                        placeholder={selectedConnector?.defaultOwnerOpenId || 'ou_xxxxxxxx'}
+                        value={draft.feishu.whoCanAsk.ownerOpenId}
+                        onChange={e =>
+                          patchDraft(prev => ({
+                            ...prev,
+                            feishu: {
+                              ...prev.feishu,
+                              whoCanAsk: { ...prev.feishu.whoCanAsk, ownerOpenId: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">Owner 备注名（可选）</label>
+                      <input
+                        className="input"
+                        placeholder={selectedConnector?.defaultOwnerName || '例如：我'}
+                        value={draft.feishu.whoCanAsk.ownerName ?? ''}
+                        onChange={e =>
+                          patchDraft(prev => ({
+                            ...prev,
+                            feishu: {
+                              ...prev.feishu,
+                              whoCanAsk: { ...prev.feishu.whoCanAsk, ownerName: e.target.value || undefined },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {draft.feishu.whoCanAsk.mode === 'whitelist' && (
+                    <div className="field">
+                      <label className="field-label">白名单用户</label>
+                      <div className="chip-list">
+                        {draft.feishu.whoCanAsk.whitelist.length === 0 && (
+                          <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>暂无白名单用户</span>
+                        )}
+                        {draft.feishu.whoCanAsk.whitelist.map(user => (
+                          <span key={user.openId} className="chip">
+                            <span>{user.name ? `${user.name} (${user.openId})` : user.openId}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchDraft(prev => ({
+                                  ...prev,
+                                  feishu: {
+                                    ...prev.feishu,
+                                    whoCanAsk: {
+                                      ...prev.feishu.whoCanAsk,
+                                      whitelist: prev.feishu.whoCanAsk.whitelist.filter(u => u.openId !== user.openId),
+                                    },
+                                  },
+                                }))
+                              }
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                        <input
+                          className="input mono"
+                          style={{ flex: 1 }}
+                          placeholder="输入用户 open_id (ou_...)"
+                          value={manualWhitelistId}
+                          onChange={e => setManualWhitelistId(e.target.value)}
+                        />
+                        <input
+                          className="input"
+                          style={{ width: 140 }}
+                          placeholder="备注名"
+                          value={manualWhitelistName}
+                          onChange={e => setManualWhitelistName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            addWhitelistUser(manualWhitelistId, manualWhitelistName)
+                            setManualWhitelistId('')
+                            setManualWhitelistName('')
+                          }}
+                        >
+                          添加
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedConnector && (
+                    <div
+                      style={{
+                        background: '#141416',
+                        border: '1px solid var(--border)',
+                        borderRadius: 8,
+                        padding: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>从飞书群成员快速选择：</span>
+                        <button type="button" className="btn btn-sm" onClick={fetchChats} disabled={loadingChats}>
+                          {loadingChats ? '拉取中…' : '1. 拉取群列表'}
+                        </button>
+                        {feishuChats.length > 0 && (
+                          <>
+                            <select
+                              className="select"
+                              style={{ width: 'auto' }}
+                              value={selectedMemberChatId}
+                              onChange={e => setSelectedMemberChatId(e.target.value)}
+                            >
+                              {feishuChats.map(c => (
+                                <option key={c.chatId} value={c.chatId}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => fetchMembers(selectedMemberChatId)}
+                              disabled={loadingMembers || !selectedMemberChatId}
+                            >
+                              {loadingMembers ? '拉取中…' : '2. 拉取群成员'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {chatMembers.length > 0 && (
+                        <div className="chip-list">
+                          {chatMembers.map(member => (
+                            <span key={member.openId} className="chip">
+                              <span>{member.name}</span>
+                              <button
+                                type="button"
+                                style={{ color: '#a5b4fc', fontSize: 11 }}
+                                onClick={() =>
+                                  patchDraft(prev => ({
+                                    ...prev,
+                                    feishu: {
+                                      ...prev.feishu,
+                                      whoCanAsk: {
+                                        ...prev.feishu.whoCanAsk,
+                                        ownerOpenId: member.openId,
+                                        ownerName: member.name,
+                                      },
+                                    },
+                                  }))
+                                }
+                              >
+                                设为 Owner
+                              </button>
+                              <button
+                                type="button"
+                                style={{ color: '#86efac', fontSize: 11 }}
+                                onClick={() => addWhitelistUser(member.openId, member.name)}
+                              >
+                                +白名单
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* DM & Group scope */}
+            <div className="group-row">
+              <div>
+                <div className="row-title">接收私聊消息（DM）</div>
+                <div className="row-desc">允许有权限的用户直接私聊飞书机器人触发本 Bot</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${draft.feishu.allowDm ? 'on' : ''}`}
+                onClick={() =>
+                  patchDraft(prev => ({ ...prev, feishu: { ...prev.feishu, allowDm: !prev.feishu.allowDm } }))
+                }
+              />
+            </div>
+
+            <div className="group-row">
+              <div>
+                <div className="row-title">接收其他已加入群的 @ 消息</div>
+                <div className="row-desc">未在下方单列的群里，只要 @ 机器人也会由本 Bot 响应</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${draft.feishu.allowOtherGroups ? 'on' : ''}`}
+                onClick={() =>
+                  patchDraft(prev => ({
+                    ...prev,
+                    feishu: { ...prev.feishu, allowOtherGroups: !prev.feishu.allowOtherGroups },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="group-row stack">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div className="row-title">指定接收的飞书群</div>
+                  <div className="row-desc">配置本 Bot 负责响应哪些群聊，以及每个群是“仅 @ 触发”还是“全部消息”</div>
+                </div>
+                {selectedConnector && (
+                  <button type="button" className="btn btn-sm" onClick={fetchChats} disabled={loadingChats}>
+                    <RefreshCw size={12} />
+                    {loadingChats ? '拉取中…' : '从飞书拉取群'}
+                  </button>
+                )}
+              </div>
+
+              {feishuChats.length > 0 && (
+                <div className="chip-list">
+                  {feishuChats.map(chat => {
+                    const added = draft.feishu.groups.some(g => g.chatId === chat.chatId)
+                    return (
+                      <button
+                        key={chat.chatId}
+                        type="button"
+                        className={`btn btn-sm ${added ? 'btn-primary' : ''}`}
+                        onClick={() => addGroupRule(chat.chatId, chat.name)}
+                        disabled={added}
+                      >
+                        {added ? '✓ ' : '+ '}
+                        {chat.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {draft.feishu.groups.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {draft.feishu.groups.map(group => (
+                    <div
+                      key={group.chatId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '7px 10px',
+                        borderRadius: 7,
+                        background: '#141416',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 500 }}>{group.name || group.chatId}</div>
+                        <div className="mono" style={{ color: 'var(--text-dim)', fontSize: 11 }}>
+                          {group.chatId}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <select
+                          className="select"
+                          style={{ width: 'auto' }}
+                          value={group.trigger}
+                          onChange={e =>
+                            patchDraft(prev => ({
+                              ...prev,
+                              feishu: {
+                                ...prev.feishu,
+                                groups: prev.feishu.groups.map(item =>
+                                  item.chatId === group.chatId
+                                    ? { ...item, trigger: e.target.value as 'mention' | 'all' }
+                                    : item,
+                                ),
+                              },
+                            }))
+                          }
+                        >
+                          <option value="mention">仅 @ 触发</option>
+                          <option value="all">全部消息</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            patchDraft(prev => ({
+                              ...prev,
+                              feishu: {
+                                ...prev.feishu,
+                                groups: prev.feishu.groups.filter(item => item.chatId !== group.chatId),
+                              },
+                            }))
+                          }
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="input mono"
+                  style={{ flex: 1 }}
+                  placeholder="手动添加群 ID (oc_...)"
+                  value={manualChatId}
+                  onChange={e => setManualChatId(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ width: 150 }}
+                  placeholder="群名称备注"
+                  value={manualChatName}
+                  onChange={e => setManualChatName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    addGroupRule(manualChatId, manualChatName)
+                    setManualChatId('')
+                    setManualChatName('')
+                  }}
+                >
+                  添加群
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

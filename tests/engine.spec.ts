@@ -1,0 +1,299 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { HarnessRegistry, type HarnessAdapter, type TurnRequest } from '../src/harness/types.ts'
+import { resolveAppPaths } from '../src/infra/paths.ts'
+import { BotRuntime } from '../src/runtime/engine.ts'
+import type { FeishuConnectorConfig } from '../src/shared/types.ts'
+
+describe('BotRuntime engine', () => {
+  let root: string
+  let runtime: BotRuntime
+  let recordedTurns: Array<{
+    sessionId?: string
+    directory: string
+    permissionMode: string
+    model?: string
+    reasoningEffort?: string
+    prompt: string
+  }>
+  let replies: Array<{ messageId: string; markdown: string }>
+  let reactions: Array<{ action: 'add' | 'remove'; emoji?: string; messageId: string }>
+  let nextNativeId: number
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'gobots-engine-'))
+    recordedTurns = []
+    replies = []
+    reactions = []
+    nextNativeId = 1
+
+    const mockAdapter: HarnessAdapter = {
+      id: 'antigravity',
+      label: 'Antigravity',
+      defaultCommand: 'echo',
+      defaultHome: '.mock-agy',
+      homeVariable: 'ANTIGRAVITY_HOME',
+      sessionIdSchema: z.string().min(1),
+      separateInstructions: true,
+      async run(turn: TurnRequest) {
+        const assignedId = turn.sessionId ?? `native-session-${nextNativeId++}`
+        turn.onSession(assignedId)
+        recordedTurns.push({
+          sessionId: turn.sessionId,
+          directory: turn.directory,
+          permissionMode: turn.permissionMode,
+          model: turn.model?.model,
+          reasoningEffort: turn.model?.reasoningEffort,
+          prompt: turn.prompt,
+        })
+        return `reply from ${assignedId}: ${turn.prompt.split('\n').at(-1)}`
+      },
+      async preview(_profile, id) {
+        return { running: false, messages: [{ role: 'assistant', text: `history for ${id}` }] }
+      },
+    }
+
+    const paths = resolveAppPaths(root)
+    runtime = new BotRuntime(paths, {
+      harnesses: new HarnessRegistry([mockAdapter]),
+      feishuOps: {
+        reply: async (_connector, messageId, markdown) => {
+          replies.push({ messageId, markdown })
+          return { replyMessageId: `reply-${messageId}` }
+        },
+        addReaction: async (_connector, messageId, emoji) => {
+          reactions.push({ action: 'add', emoji, messageId })
+          return `reaction-${emoji}-${messageId}`
+        },
+        removeReaction: async (_connector, messageId) => {
+          reactions.push({ action: 'remove', messageId })
+        },
+        listChats: async () => [],
+        listMembers: async () => [],
+        fetchContext: async () => '[Recent Feishu Chat History]\n[2026-12-08 17:50] 叶林飞 (om_prev): 上一条消息内容',
+      },
+    })
+
+    // Seed one Feishu connector directly into connectors.json (no real lark-cli needed for unit test)
+    const connector: FeishuConnectorConfig = {
+      id: 'feishu-shared',
+      name: 'Shared Feishu Bot',
+      cli: '/bin/echo',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      botName: 'Shared Bot',
+      brand: 'feishu',
+      managed: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    await writeFile(paths.connectorsFile, JSON.stringify([connector]), 'utf8')
+  })
+
+  afterEach(async () => {
+    await runtime.stop()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('creates isolated sessions per thread, reuses thread sessions, and routes shared connector to distinct bots', async () => {
+    const botA = await runtime.createBot({
+      name: 'Bot A',
+      harness: { provider: 'antigravity', model: 'gemini-pro', reasoningEffort: 'high' },
+    })
+    await runtime.updateBot(botA.config.id, {
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_alpha', name: 'Alpha', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', ownerName: 'Me', whitelist: [] },
+      },
+    })
+
+    const botB = await runtime.createBot({
+      name: 'Bot B',
+      harness: { provider: 'antigravity' },
+    })
+    await runtime.updateBot(botB.config.id, {
+      sessionPolicy: {
+        mode: 'bound',
+        boundSession: {
+          harness: 'antigravity',
+          sessionId: 'pinned-session-999',
+          directory: '/tmp',
+        },
+        chatOverrides: {},
+      },
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_beta', name: 'Beta', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', ownerName: 'Me', whitelist: [] },
+      },
+    })
+
+    // 1. Thread 1 on Bot A -> new session native-session-1
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_1',
+      chatId: 'oc_alpha',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'first question',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    // Duplicate message is ignored
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_1',
+      chatId: 'oc_alpha',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'first question',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    // 2. Follow-up in Thread 1 (even without @mention) -> reuses native-session-1
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_2',
+      rootId: 'om_1',
+      chatId: 'oc_alpha',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'follow up',
+      mentionedBot: false,
+      createTime: new Date().toISOString(),
+    })
+
+    // 3. Thread 2 on Bot A -> new independent session native-session-2
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_3',
+      chatId: 'oc_alpha',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'second thread',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    // 4. Message in Beta group -> routed to Bot B using bound session pinned-session-999
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_4',
+      chatId: 'oc_beta',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'hello bound bot',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    expect(recordedTurns).toHaveLength(4)
+    expect(recordedTurns[0]?.permissionMode).toBe('full-access')
+    expect(recordedTurns[0]?.model).toBe('gemini-pro')
+    expect(recordedTurns[0]?.reasoningEffort).toBe('high')
+    expect(recordedTurns[0]?.prompt).toContain('[Recent Feishu Chat History]')
+    expect(recordedTurns[0]?.prompt).toContain('上一条消息内容')
+    expect(recordedTurns[0]?.sessionId).toBeUndefined()
+    expect(recordedTurns[1]?.sessionId).toBe('native-session-1')
+    expect(recordedTurns[2]?.sessionId).toBeUndefined()
+    expect(recordedTurns[3]?.sessionId).toBe('pinned-session-999')
+    expect(recordedTurns[3]?.directory).toBe('/tmp')
+
+    // Verify strictly 2 reaction states per message: add Typing -> add DONE -> remove Typing
+    const firstMsgReactions = reactions.filter(r => r.messageId === 'om_1')
+    expect(firstMsgReactions.map(r => r.emoji ?? r.action)).toEqual(['Typing', 'DONE', 'remove'])
+
+    expect(replies).toHaveLength(4)
+    expect(runtime.listBotSessions(botA.config.id)).toHaveLength(2)
+    expect(runtime.listBotSessions(botB.config.id)).toHaveLength(1)
+    expect(runtime.listBotSessions(botB.config.id)[0]?.bound).toBe(true)
+  })
+
+  it('auto-claims connector default owner on first DM and shares it across only_owner bots', async () => {
+    const bot = await runtime.createBot({ name: 'Personal Bot' })
+    await runtime.updateBot(bot.config.id, {
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: true,
+        allowOtherGroups: true,
+        groups: [],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: '', whitelist: [] },
+      },
+    })
+
+    // First DM claims connector default owner automatically and executes immediately
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_dm_1',
+      chatId: 'oc_dm_1',
+      chatType: 'p2p',
+      senderOpenId: 'ou_real_owner',
+      senderType: 'user',
+      text: 'hi',
+      mentionedBot: false,
+      createTime: new Date().toISOString(),
+    })
+
+    const updatedConnector = await runtime.connectors.get('feishu-shared')
+    expect(updatedConnector?.defaultOwnerOpenId).toBe('ou_real_owner')
+    expect(recordedTurns).toHaveLength(1)
+
+    // Subsequent @ mention from stranger is rejected, while owner is accepted without filling ownerOpenId on bot
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_grp_stranger',
+      chatId: 'oc_grp_1',
+      chatType: 'group',
+      senderOpenId: 'ou_stranger',
+      senderType: 'user',
+      text: 'hello',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+    expect(recordedTurns).toHaveLength(1)
+
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_grp_owner',
+      chatId: 'oc_grp_1',
+      chatType: 'group',
+      senderOpenId: 'ou_real_owner',
+      senderType: 'user',
+      text: 'group ping',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+    expect(recordedTurns).toHaveLength(2)
+  })
+})
