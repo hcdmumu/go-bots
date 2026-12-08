@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkAntigravity } from '../src/harness/antigravity-acp.ts'
+import { checkAntigravity, isDesktopOnlyAntigravitySession } from '../src/harness/antigravity-acp.ts'
 import { antigravitySessionInfo, detectNativeSessionMeta } from '../src/harness/native-sessions.ts'
 import type { ResolvedProfile } from '../src/harness/types.ts'
 
@@ -79,5 +79,19 @@ describe('Antigravity native session checks', () => {
     db.close()
 
     expect(antigravitySessionInfo(home, '11111111-1111-4111-8111-111111111111')).toBeUndefined()
+  })
+
+  it('identifies desktop-only sessions so resume skips wasted agy --print attempts', () => {
+    const desktopConv = join(root, 'antigravity', 'conversations')
+    const cliConv = join(root, 'antigravity-cli', 'conversations')
+    mkdirSync(desktopConv, { recursive: true })
+    mkdirSync(cliConv, { recursive: true })
+
+    writeFileSync(join(desktopConv, 'desktop-only-id.db'), 'mock')
+    writeFileSync(join(cliConv, 'cli-session-id.db'), 'mock')
+
+    expect(isDesktopOnlyAntigravitySession('desktop-only-id', root)).toBe(true)
+    expect(isDesktopOnlyAntigravitySession('cli-session-id', root)).toBe(false)
+    expect(isDesktopOnlyAntigravitySession('unknown-id', root)).toBe(false)
   })
 })

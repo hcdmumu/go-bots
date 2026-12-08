@@ -697,6 +697,23 @@ async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
   }
 }
 
+export function isDesktopOnlyAntigravitySession(
+  sessionId: string,
+  geminiDir = join(homedir(), '.gemini'),
+): boolean {
+  const desktopHome = join(geminiDir, 'antigravity')
+  const cliHome = join(geminiDir, 'antigravity-cli')
+  const inCliStore =
+    existsSync(join(cliHome, 'conversations', `${sessionId}.db`)) ||
+    existsSync(join(cliHome, 'conversations', `${sessionId}.pb`)) ||
+    existsSync(join(cliHome, 'brain', sessionId))
+  if (inCliStore) return false
+  return (
+    existsSync(join(desktopHome, 'conversations', `${sessionId}.db`)) ||
+    existsSync(join(desktopHome, 'conversations', `${sessionId}.pb`))
+  )
+}
+
 export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
   if (turn.sessionId) {
     const info = antigravitySessionInfo(turn.profile.home, turn.sessionId)
@@ -706,15 +723,16 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
   }
 
   const defaultHome = join(homedir(), '.gemini', 'antigravity')
-  // Use `agy --output-format stream-json` for the default Antigravity home so conversations join real projects and sync live with Antigravity Client.
-  if (sameDirectory(turn.profile.home, defaultHome)) {
+  // Use `agy --output-format stream-json` for new sessions (so they join the selected Antigravity project)
+  // and for resuming CLI-store sessions; skip directly to ACP for desktop-only sessions (~/.gemini/antigravity)
+  // to avoid a guaranteed ~2.6s "not found in any store" round-trip on every turn.
+  const skipCliPrint = Boolean(turn.sessionId && isDesktopOnlyAntigravitySession(turn.sessionId))
+  if (sameDirectory(turn.profile.home, defaultHome) && !skipCliPrint) {
     try {
       return await runAntigravityCliPrint(turn)
     } catch (error) {
       if (!(error instanceof AntigravityTrajectoryNotLoadedError)) throw error
-      turn.log?.(
-        `Antigravity 历史会话 ${turn.sessionId} 尚未加载到运行中的客户端内存，自动回退 ACP 从磁盘续跑（在客户端点开该会话一次后即可实时同步）`,
-      )
+      turn.log?.(`Antigravity 会话 ${turn.sessionId} 不在 CLI 存储目录中，自动回退 ACP 从磁盘续跑`)
     }
   }
 
