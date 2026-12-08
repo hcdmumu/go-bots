@@ -788,7 +788,7 @@ export function BotSettingsView({
                   <div>
                     <div className="row-title">Bot 默认会话模式</div>
                     <div className="row-desc">
-                      优先级：<strong>1. 飞书群绑定会话 ＞ 2. Bot 默认绑定会话 ＞ 3. 按话题新建独立会话</strong>（两者可同时开启）
+                      优先级：<strong>1. 飞书群绑定会话 ＞ 2. Bot 默认绑定会话</strong>
                     </div>
                   </div>
                 </div>
