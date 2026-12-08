@@ -44,7 +44,7 @@
 - `GET /api/bots/:id/sessions?search=&status=&page=1&pageSize=20` — 分页查询某 Bot 下的会话（返回 `sessions`、`total`、`page`、`pageSize`、`totalPages`）
 - `GET /api/sessions/:sessionId` — 获取会话详情、飞书对话轮次与原生 Harness Transcript 预览
 - `POST /api/sessions/:sessionId/stop` — 立即中止正在运行的会话轮次
-- `DELETE /api/sessions/:sessionId[?deleteNative=true]` — 删除指定会话记录及其轮次（运行中会先中止）；带上 `deleteNative=true` 时会一并安全删除对应的本机原生 Harness 会话文件（Antigravity / Codex / Claude Code / DSH）
+- `DELETE /api/sessions/:sessionId[?deleteNative=true]` — 删除指定非绑定会话记录及其轮次（运行中会先中止；绑定会话禁止删除）；带上 `deleteNative=true` 时会一并安全删除对应的本机原生 Harness 会话文件（Antigravity / Codex / Claude Code / DSH）
 
 ### Harness 探测与校验
 - `POST /api/harnesses/models` — 探测指定 Harness 的可用模型与思考强度

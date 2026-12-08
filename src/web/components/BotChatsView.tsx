@@ -198,18 +198,20 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                     <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{formatTime(session.updatedAt)}</span>
-                    <button
-                      type="button"
-                      title="删除会话"
-                      className="btn btn-ghost btn-sm"
-                      style={{ padding: '2px 4px', color: 'var(--text-dim)' }}
-                      onClick={e => {
-                        e.stopPropagation()
-                        setConfirmDelete(session)
-                      }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                    {!session.bound && (
+                      <button
+                        type="button"
+                        title="删除会话"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 4px', color: 'var(--text-dim)' }}
+                        onClick={e => {
+                          e.stopPropagation()
+                          setConfirmDelete(session)
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div
@@ -286,6 +288,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                   <strong>{detail.session.title}</strong>
                   {statusBadge(detail.session.status)}
                   <span className="badge">{detail.session.harness}</span>
+                  {detail.session.bound && <span className="badge amber">绑定会话</span>}
                   {detail.session.model && <span className="badge mono">{detail.session.model}</span>}
                 </div>
                 <div className="row-desc mono" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -330,13 +333,15 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                     {copiedCmd ? '已复制续跑命令' : '复制续跑命令'}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => setConfirmDelete(detail.session)}
-                >
-                  <Trash2 size={12} /> 删除
-                </button>
+                {!detail.session.bound && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => setConfirmDelete(detail.session)}
+                  >
+                    <Trash2 size={12} /> 删除
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"

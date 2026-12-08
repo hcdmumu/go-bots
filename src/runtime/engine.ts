@@ -383,6 +383,9 @@ export class BotRuntime extends EventEmitter {
   ): Promise<{ deleted: boolean; nativeDeleted: boolean; deletedPaths: string[]; warning?: string }> {
     const existing = this.store.getSessionById(sessionRecordId)
     if (!existing) return { deleted: false, nativeDeleted: false, deletedPaths: [] }
+    if (existing.bound) {
+      throw new Error('绑定会话不允许删除')
+    }
     this.stopSession(sessionRecordId)
 
     let nativeDeleted = false

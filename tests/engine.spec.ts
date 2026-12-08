@@ -240,7 +240,9 @@ describe('BotRuntime engine', () => {
     expect(replies).toHaveLength(4)
     expect(runtime.listBotSessions(botA.config.id)).toHaveLength(2)
     expect(runtime.listBotSessions(botB.config.id)).toHaveLength(1)
-    expect(runtime.listBotSessions(botB.config.id)[0]?.bound).toBe(true)
+    const boundRecord = runtime.listBotSessions(botB.config.id)[0]!
+    expect(boundRecord.bound).toBe(true)
+    await expect(runtime.deleteSession(boundRecord.id)).rejects.toThrow('绑定会话不允许删除')
   })
 
   it('auto-claims connector default owner on first DM and shares it across only_owner bots', async () => {
