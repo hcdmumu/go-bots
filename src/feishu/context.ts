@@ -111,7 +111,7 @@ export function formatContextLines(messages: readonly FeishuContextMessage[], ex
 async function fetchRecentChatMessages(
   connector: FeishuConnectorConfig,
   chatId: string,
-  pageSize = 12,
+  pageSize = 10,
 ): Promise<FeishuContextMessage[]> {
   const raw = await runLarkCli(
     connector.cli,
@@ -192,7 +192,7 @@ async function fetchSingleMessage(
 export async function fetchFeishuMessageContext(
   connector: FeishuConnectorConfig,
   message: IncomingFeishuMessage,
-  messageCount = 12,
+  messageCount = 10,
 ): Promise<string> {
   const limit = Math.min(Math.max(Math.trunc(messageCount), 0), 50)
   if (limit === 0) return ''

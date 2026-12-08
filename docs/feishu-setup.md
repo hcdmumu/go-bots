@@ -93,5 +93,5 @@ npm install -g @larksuite/cli
   1. **初始/处理中（`Typing`）**：Bot 收到并准入消息的瞬间立即挂上 `Typing` 表情；
   2. **完成（`DONE`）**：回复飞书原线程后自动移除 `Typing` 并挂上 `DONE` 表情。
 - **聊天记录上下文**：
-  - 每轮执行前，`go-bots` 会自动通过该机器人的专用 `lark-cli` 预拉取当前线程/被引用消息以及最近 N 条会话历史（每个 Bot 可在设置页配置 `contextMessageCount`，默认 `12` 条，范围 `0–50`，`0` 表示关闭自动预拉取；需开通 `im:message.group_msg` / `im:message:readonly`）；
+  - 每轮执行前，`go-bots` 会自动通过该机器人的专用 `lark-cli` 预拉取当前线程/被引用消息以及最近 N 条会话历史（每个 Bot 可在设置页配置 `contextMessageCount`，默认 `10` 条，范围 `0–50`，`0` 表示关闭自动预拉取；需开通 `im:message.group_msg` / `im:message:readonly`）；
   - 系统指令同时向 Bot 提供当前 `chat_id`、`message_id`、`thread_id` 与隔离的 `lark-cli` 路径，Bot 需要查看更早的历史消息、完整线程或下载图片/文件附件时可直接按需调用。

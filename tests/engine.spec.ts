@@ -75,7 +75,7 @@ describe('BotRuntime engine', () => {
         },
         listChats: async () => [],
         listMembers: async () => [],
-        fetchContext: async (_connector, _message, count = 12) => {
+        fetchContext: async (_connector, _message, count = 10) => {
           contextCounts.push(count)
           return count === 0 ? '' : '[Recent Feishu Chat History]\n[2026-12-08 17:50] 叶林飞 (om_prev): 上一条消息内容'
         },
@@ -226,7 +226,7 @@ describe('BotRuntime engine', () => {
     expect(recordedTurns[0]?.prompt).toContain('[Recent Feishu Chat History]')
     expect(recordedTurns[0]?.prompt).toContain('上一条消息内容')
     expect(contextCounts[0]).toBe(25)
-    expect(contextCounts[3]).toBe(12)
+    expect(contextCounts[3]).toBe(10)
     expect(recordedTurns[0]?.sessionId).toBeUndefined()
     expect(recordedTurns[1]?.sessionId).toBe('native-session-1')
     expect(recordedTurns[2]?.sessionId).toBeUndefined()

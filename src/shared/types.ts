@@ -83,7 +83,7 @@ export const FeishuScopeSchema = z.object({
   connectorId: z.string().trim().min(1).optional(),
   allowDm: z.boolean().default(true),
   allowOtherGroups: z.boolean().default(false),
-  contextMessageCount: z.number().int().min(0).max(50).default(12),
+  contextMessageCount: z.number().int().min(0).max(50).default(10),
   groups: z.array(FeishuChatRuleSchema).default([]),
   whoCanAsk: WhoCanAskSchema.default({
     mode: 'only_owner',
@@ -122,7 +122,7 @@ export const BotConfigSchema = z.object({
   feishu: FeishuScopeSchema.default({
     allowDm: true,
     allowOtherGroups: false,
-    contextMessageCount: 12,
+    contextMessageCount: 10,
     groups: [],
     whoCanAsk: { mode: 'only_owner', ownerOpenId: '', whitelist: [] },
   }),
