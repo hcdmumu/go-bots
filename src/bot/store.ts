@@ -278,6 +278,7 @@ export class BotStore {
         | 'model'
         | 'reasoningEffort'
         | 'permissionMode'
+        | 'directory'
       >
     >,
   ): BotSessionRecord | undefined {
@@ -293,6 +294,7 @@ export class BotStore {
       model: patch.model !== undefined ? patch.model : current.model,
       reasoningEffort: patch.reasoningEffort !== undefined ? patch.reasoningEffort : current.reasoningEffort,
       permissionMode: patch.permissionMode ?? current.permissionMode,
+      directory: patch.directory ?? current.directory,
       updatedAt: new Date().toISOString(),
     }
     this.db
@@ -300,7 +302,7 @@ export class BotStore {
         UPDATE sessions
         SET chat_name = ?, native_session_id = ?, status = ?, last_error = ?,
             turn_count = ?, last_message_preview = ?, model = ?, reasoning_effort = ?,
-            permission_mode = ?, updated_at = ?
+            permission_mode = ?, directory = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -313,6 +315,7 @@ export class BotStore {
         next.model ?? null,
         next.reasoningEffort ?? null,
         next.permissionMode,
+        next.directory,
         next.updatedAt,
         id,
       )

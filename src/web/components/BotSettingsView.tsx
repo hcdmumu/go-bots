@@ -79,7 +79,6 @@ export function BotSettingsView({
   const [newOverrideChatId, setNewOverrideChatId] = useState('')
   const [newOverrideSessionId, setNewOverrideSessionId] = useState('')
   const [newOverrideSessionName, setNewOverrideSessionName] = useState('')
-  const [newOverrideDirectory, setNewOverrideDirectory] = useState('')
   const [validatingOverrideChatId, setValidatingOverrideChatId] = useState<string | null>(null)
   const [confirmDeleteBot, setConfirmDeleteBot] = useState(false)
 
@@ -140,7 +139,7 @@ export function BotSettingsView({
             harness: draft.harness.provider,
             sessionId: target.sessionId.trim(),
             ...(target.name?.trim() ? { name: target.name.trim() } : {}),
-            directory: target.directory.trim(),
+            ...(target.directory?.trim() ? { directory: target.directory.trim() } : {}),
           },
         ]),
       )
@@ -154,7 +153,9 @@ export function BotSettingsView({
                 ...(draft.sessionPolicy.boundSession.name?.trim()
                   ? { name: draft.sessionPolicy.boundSession.name.trim() }
                   : {}),
-                directory: draft.sessionPolicy.boundSession.directory.trim(),
+                ...(draft.sessionPolicy.boundSession.directory?.trim()
+                  ? { directory: draft.sessionPolicy.boundSession.directory.trim() }
+                  : {}),
               },
               chatOverrides: syncedOverrides,
             }
@@ -208,22 +209,31 @@ export function BotSettingsView({
       const result = await api.validateBoundSession({
         harness: draft.harness.provider,
         sessionId: draft.sessionPolicy.boundSession.sessionId.trim(),
-        directory: draft.sessionPolicy.boundSession.directory.trim(),
       })
-      if (result.title && !draft.sessionPolicy.boundSession.name?.trim()) {
+      const shouldFillName = Boolean(result.title && !draft.sessionPolicy.boundSession.name?.trim())
+      const shouldFillDir = Boolean(result.directory && result.directory !== draft.sessionPolicy.boundSession.directory)
+      if (shouldFillName || shouldFillDir) {
         patchDraft(prev => ({
           ...prev,
           sessionPolicy: {
             ...prev.sessionPolicy,
             boundSession: prev.sessionPolicy.boundSession
-              ? { ...prev.sessionPolicy.boundSession, name: result.title }
+              ? {
+                  ...prev.sessionPolicy.boundSession,
+                  ...(shouldFillName ? { name: result.title } : {}),
+                  ...(result.directory ? { directory: result.directory } : {}),
+                }
               : prev.sessionPolicy.boundSession,
           },
         }))
-        pushNotice('success', `已验证会话存在，并自动填入会话名称「${result.title}」（记得点击保存）。`)
-      } else {
-        pushNotice('success', '已验证目标原生会话存在且目录一致，可以续跑。')
       }
+      const extras = [
+        shouldFillName && result.title ? `会话名称「${result.title}」` : '',
+        result.directory ? `目录 ${result.directory}` : '',
+      ]
+        .filter(Boolean)
+        .join('、')
+      pushNotice('success', extras ? `校验通过，已自动探测${extras}（记得点击保存）。` : '已验证目标原生会话存在，可以续跑。')
     } catch (err) {
       pushNotice('error', `会话校验失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -231,17 +241,18 @@ export function BotSettingsView({
     }
   }
 
-  const verifyOverrideSession = async (chatId: string, sessionId: string, directory: string) => {
+  const verifyOverrideSession = async (chatId: string, sessionId: string) => {
     setValidatingOverrideChatId(chatId)
     setNotice(null)
     try {
       const result = await api.validateBoundSession({
         harness: draft.harness.provider,
         sessionId: sessionId.trim(),
-        directory: directory.trim(),
       })
       const existing = draft.sessionPolicy.chatOverrides[chatId]
-      if (result.title && existing && !existing.name?.trim()) {
+      const shouldFillName = Boolean(result.title && existing && !existing.name?.trim())
+      const shouldFillDir = Boolean(result.directory && existing && result.directory !== existing.directory)
+      if ((shouldFillName || shouldFillDir) && existing) {
         patchDraft(prev => ({
           ...prev,
           sessionPolicy: {
@@ -250,15 +261,20 @@ export function BotSettingsView({
               ...prev.sessionPolicy.chatOverrides,
               [chatId]: {
                 ...prev.sessionPolicy.chatOverrides[chatId]!,
-                name: result.title,
+                ...(shouldFillName ? { name: result.title } : {}),
+                ...(result.directory ? { directory: result.directory } : {}),
               },
             },
           },
         }))
-        pushNotice('success', `群 ${chatId} 校验通过，已自动填入会话名称「${result.title}」（记得点击保存）。`)
-      } else {
-        pushNotice('success', `群 ${chatId} 绑定的原生会话校验通过。`)
       }
+      const extras = [
+        shouldFillName && result.title ? `会话名称「${result.title}」` : '',
+        result.directory ? `目录 ${result.directory}` : '',
+      ]
+        .filter(Boolean)
+        .join('、')
+      pushNotice('success', extras ? `群 ${chatId} 校验通过，已自动探测${extras}（记得点击保存）。` : `群 ${chatId} 绑定的原生会话校验通过。`)
     } catch (err) {
       pushNotice('error', `群绑定会话校验失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -270,7 +286,6 @@ export function BotSettingsView({
     const chatId = newOverrideChatId.trim()
     const sessionId = newOverrideSessionId.trim()
     const name = newOverrideSessionName.trim()
-    const directory = (newOverrideDirectory.trim() || draft.boundProject || summary.workspaceDir).trim()
     if (!chatId || !sessionId) {
       pushNotice('error', '请先选择飞书群并填写要绑定的原生 Session ID。')
       return
@@ -285,7 +300,6 @@ export function BotSettingsView({
             harness: prev.harness.provider,
             sessionId,
             ...(name ? { name } : {}),
-            directory,
           },
         },
       },
@@ -293,7 +307,6 @@ export function BotSettingsView({
     setNewOverrideChatId('')
     setNewOverrideSessionId('')
     setNewOverrideSessionName('')
-    setNewOverrideDirectory('')
   }
 
   const fetchChats = useCallback(
@@ -771,10 +784,12 @@ export function BotSettingsView({
                             ? {
                                 harness: prev.harness.provider,
                                 sessionId: prev.sessionPolicy.boundSession?.sessionId ?? '',
-                                directory:
-                                  prev.sessionPolicy.boundSession?.directory ??
-                                  prev.boundProject ??
-                                  summary.workspaceDir,
+                                ...(prev.sessionPolicy.boundSession?.name
+                                  ? { name: prev.sessionPolicy.boundSession.name }
+                                  : {}),
+                                ...(prev.sessionPolicy.boundSession?.directory
+                                  ? { directory: prev.sessionPolicy.boundSession.directory }
+                                  : {}),
                               }
                             : prev.sessionPolicy.boundSession,
                       },
@@ -787,7 +802,7 @@ export function BotSettingsView({
               </div>
 
               {draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
                   <div className="grid-2">
                     <div className="field">
                       <label className="field-label">{currentHarnessLabel} 原生 Session ID（Bot 级默认绑定）</label>
@@ -804,6 +819,7 @@ export function BotSettingsView({
                                 ...prev.sessionPolicy.boundSession!,
                                 harness: prev.harness.provider,
                                 sessionId: e.target.value,
+                                directory: undefined,
                               },
                             },
                           }))
@@ -811,61 +827,43 @@ export function BotSettingsView({
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">会话名称（方便记忆，校验时可自动读取）</label>
-                      <input
-                        className="input"
-                        placeholder="如：SIF 主研发会话 / 线上巡检专用"
-                        value={draft.sessionPolicy.boundSession.name ?? ''}
-                        onChange={e =>
-                          patchDraft(prev => ({
-                            ...prev,
-                            sessionPolicy: {
-                              ...prev.sessionPolicy,
-                              boundSession: {
-                                ...prev.sessionPolicy.boundSession!,
-                                harness: prev.harness.provider,
-                                name: e.target.value,
+                      <label className="field-label">会话名称（方便记忆，校验/保存时可自动读取）</label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <input
+                          className="input"
+                          style={{ flex: 1 }}
+                          placeholder="如：SIF 主研发会话 / 线上巡检专用"
+                          value={draft.sessionPolicy.boundSession.name ?? ''}
+                          onChange={e =>
+                            patchDraft(prev => ({
+                              ...prev,
+                              sessionPolicy: {
+                                ...prev.sessionPolicy,
+                                boundSession: {
+                                  ...prev.sessionPolicy.boundSession!,
+                                  harness: prev.harness.provider,
+                                  name: e.target.value,
+                                },
                               },
-                            },
-                          }))
-                        }
-                      />
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={verifyBoundSession}
+                          disabled={validatingSession || !draft.sessionPolicy.boundSession.sessionId.trim()}
+                        >
+                          <CheckCircle2 size={14} />
+                          {validatingSession ? '校验中…' : '校验会话'}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label">
-                      会话原工作目录（运行时子进程 cwd，也是 CLI 定位/校验原生会话的依据）
-                    </label>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <input
-                        className="input mono"
-                        style={{ flex: 1 }}
-                        placeholder="该原生会话创建时的工作目录绝对路径"
-                        value={draft.sessionPolicy.boundSession.directory}
-                        onChange={e =>
-                          patchDraft(prev => ({
-                            ...prev,
-                            sessionPolicy: {
-                              ...prev.sessionPolicy,
-                              boundSession: {
-                                ...prev.sessionPolicy.boundSession!,
-                                harness: prev.harness.provider,
-                                directory: e.target.value,
-                              },
-                            },
-                          }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={verifyBoundSession}
-                        disabled={validatingSession || !draft.sessionPolicy.boundSession.sessionId.trim()}
-                      >
-                        <CheckCircle2 size={14} />
-                        {validatingSession ? '校验中…' : '校验会话'}
-                      </button>
-                    </div>
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                    {draft.sessionPolicy.boundSession.directory
+                      ? `自动探测目录：${draft.sessionPolicy.boundSession.directory}`
+                      : '工作目录将在校验、保存或运行时自动从本机原生会话元数据探测（无需手填）'}
                   </div>
                 </div>
               )}
@@ -932,16 +930,18 @@ export function BotSettingsView({
                             Session: {target.sessionId}
                             {target.name ? ` · ${target.name}` : ''}
                           </div>
-                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                            目录: {target.directory}
-                          </div>
+                          {target.directory && (
+                            <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                              目录: {target.directory}
+                            </div>
+                          )}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                           <button
                             type="button"
                             className="btn btn-sm"
                             disabled={validatingOverrideChatId === chatId}
-                            onClick={() => void verifyOverrideSession(chatId, target.sessionId, target.directory)}
+                            onClick={() => void verifyOverrideSession(chatId, target.sessionId)}
                           >
                             <CheckCircle2 size={12} />
                             {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
@@ -1019,35 +1019,24 @@ export function BotSettingsView({
                     />
                   </div>
                 </div>
-                <div className="grid-2">
-                  <div className="field">
-                    <label className="field-label">会话名称（方便记忆，可选）</label>
+                <div className="field">
+                  <label className="field-label">会话名称（方便记忆，留空可在校验/保存时自动读取）</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       className="input"
+                      style={{ flex: 1 }}
                       placeholder="如：发布值班群专用会话"
                       value={newOverrideSessionName}
                       onChange={e => setNewOverrideSessionName(e.target.value)}
                     />
-                  </div>
-                  <div className="field">
-                    <label className="field-label">会话原工作目录</label>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <input
-                        className="input mono"
-                        style={{ flex: 1 }}
-                        placeholder={`留空默认 ${draft.boundProject || summary.workspaceDir}`}
-                        value={newOverrideDirectory}
-                        onChange={e => setNewOverrideDirectory(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={addGroupSessionOverride}
-                        disabled={!newOverrideChatId.trim() || !newOverrideSessionId.trim()}
-                      >
-                        添加群绑定
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={addGroupSessionOverride}
+                      disabled={!newOverrideChatId.trim() || !newOverrideSessionId.trim()}
+                    >
+                      添加群绑定
+                    </button>
                   </div>
                 </div>
               </div>

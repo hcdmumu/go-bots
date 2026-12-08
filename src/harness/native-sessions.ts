@@ -277,6 +277,103 @@ export function antigravitySessionInfo(home: string, id: string): AntigravitySes
   }
 }
 
+export interface DetectedNativeSessionMeta {
+  directory?: string
+  title?: string
+}
+
+export async function detectNativeSessionMeta(
+  profile: ResolvedProfile,
+  id: string,
+): Promise<DetectedNativeSessionMeta | undefined> {
+  if (profile.provider === 'antigravity') {
+    const info = antigravitySessionInfo(profile.home, id)
+    if (!info) return undefined
+    return {
+      ...(info.directories[0] ? { directory: info.directories[0] } : {}),
+      ...(info.title ? { title: info.title } : {}),
+    }
+  }
+
+  if (profile.provider === 'codex') {
+    for (const type of ['sessions', 'archived_sessions']) {
+      const entry = (await entries(join(profile.home, type), true)).find(
+        item => item.isFile() && item.name.endsWith(`-${id}.jsonl`),
+      )
+      if (!entry) continue
+      let cwd: string | undefined
+      const fullPath = join(entry.parentPath, entry.name)
+      try {
+        await readRows(fullPath, row => {
+          if (row.type === 'session_meta') {
+            const payload = record(row.payload)
+            if (payload?.id === id && typeof payload.cwd === 'string' && payload.cwd.startsWith('/')) {
+              cwd = payload.cwd
+            }
+            return false
+          }
+        })
+      } catch {
+        continue
+      }
+      if (cwd) return { directory: cwd }
+    }
+    return undefined
+  }
+
+  if (profile.provider === 'claude') {
+    const folders = await entries(join(profile.home, 'projects'))
+    for (const folder of folders) {
+      if (!folder.isDirectory()) continue
+      const candidate = join(folder.parentPath, folder.name, `${id}.jsonl`)
+      let cwd: string | undefined
+      try {
+        await readRows(candidate, row => {
+          if (row.sessionId === id && typeof row.cwd === 'string' && row.cwd.startsWith('/')) {
+            cwd = row.cwd
+            return false
+          }
+        })
+      } catch {
+        continue
+      }
+      if (cwd) return { directory: cwd }
+    }
+    return undefined
+  }
+
+  if (profile.provider === 'dsh') {
+    const projects = await entries(join(profile.home, 'sessions'))
+    for (const projectDir of projects) {
+      if (!projectDir.isDirectory()) continue
+      const root = join(projectDir.parentPath, projectDir.name, id)
+      const versions = (await entries(root))
+        .filter(row => row.isFile())
+        .flatMap(row => {
+          const match = /^session(?:\.v([1-9]\d*))?\.jsonl(?:\.zstd)?$/.exec(row.name)
+          return match ? [{ file: row.name, version: Number(match[1] ?? 0) }] : []
+        })
+      const selected = versions.sort((a, b) => b.version - a.version)[0]
+      if (!selected) continue
+      let cwd: string | undefined
+      try {
+        await readRows(join(root, selected.file), row => {
+          if (row.type === 'session' && row.id === id && typeof row.cwd === 'string' && row.cwd.startsWith('/')) {
+            cwd = row.cwd
+          }
+          return false
+        })
+      } catch {
+        continue
+      }
+      if (cwd) return { directory: cwd }
+    }
+    return undefined
+  }
+
+  return undefined
+}
+
 export function antigravityTranscriptPath(home: string, id: string): string {
   return join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
 }

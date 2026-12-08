@@ -307,7 +307,7 @@ describe('BotRuntime engine', () => {
   })
 
   it('enforces session binding priority: group override > bot bound > new isolated session', async () => {
-    const bot = await runtime.createBot({ name: 'Priority Bot' })
+    const bot = await runtime.createBot({ name: 'Priority Bot', boundProject: '/tmp' })
     await runtime.updateBot(bot.config.id, {
       sessionPolicy: {
         mode: 'bound',
@@ -315,7 +315,6 @@ describe('BotRuntime engine', () => {
           harness: 'antigravity',
           sessionId: 'bot-default-session',
           name: 'Bot 主研发会话',
-          directory: '/tmp',
         },
         chatOverrides: {
           oc_special_group: {

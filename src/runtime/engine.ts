@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { homedir } from 'node:os'
 import { sanitizeOutboundReply, wrapUntrustedHistory } from '../bot/guardrails.ts'
 import { BotStore } from '../bot/store.ts'
 import { detectScopeOverlaps, evaluateScope, type IncomingFeishuMessage } from '../bot/scope.ts'
@@ -17,7 +18,7 @@ import { FeishuReceiverPool } from '../feishu/pool.ts'
 import { createNativeHarnesses } from '../harness/adapters.ts'
 import { closeAntigravityPools } from '../harness/antigravity-acp.ts'
 import { closeCodexPools } from '../harness/codex-server.ts'
-import { antigravitySessionInfo, listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
+import { detectNativeSessionMeta, listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
 import type { HarnessRegistry } from '../harness/types.ts'
 import { ensureAppDirs, type AppPaths } from '../infra/paths.ts'
 import { truncatePreview } from '../infra/text.ts'
@@ -170,8 +171,54 @@ export class BotRuntime extends EventEmitter {
     return (await this.getBotSummary(created.config.id))!
   }
 
+  private async enrichBoundTarget(target: BoundSession): Promise<BoundSession> {
+    try {
+      const profile = await this.harnesses.resolveProfile(target.harness, target.command, target.home)
+      const detected = await detectNativeSessionMeta(profile, target.sessionId)
+      if (!detected) return target
+      return {
+        ...target,
+        ...(detected.directory ? { directory: detected.directory } : {}),
+        ...(target.name?.trim() ? { name: target.name.trim() } : detected.title ? { name: detected.title } : {}),
+      }
+    } catch {
+      return target
+    }
+  }
+
   async updateBot(id: string, input: UpdateBotInput): Promise<BotSummary> {
-    const updated = await this.workspaces.updateBot(id, input)
+    let normalizedInput = input
+    if (input.sessionPolicy) {
+      const existing = await this.workspaces.getBotById(id)
+      const effectiveProvider = input.harness?.provider ?? existing?.config.harness.provider
+      const enrichedBound = input.sessionPolicy.boundSession
+        ? await this.enrichBoundTarget({
+            ...input.sessionPolicy.boundSession,
+            ...(effectiveProvider ? { harness: effectiveProvider } : {}),
+          })
+        : undefined
+      const rawOverrides = input.sessionPolicy.chatOverrides ?? {}
+      const enrichedOverrides = Object.fromEntries(
+        await Promise.all(
+          Object.entries(rawOverrides).map(async ([chatId, target]) => [
+            chatId,
+            await this.enrichBoundTarget({
+              ...target,
+              ...(effectiveProvider ? { harness: effectiveProvider } : {}),
+            }),
+          ]),
+        ),
+      )
+      normalizedInput = {
+        ...input,
+        sessionPolicy: {
+          ...input.sessionPolicy,
+          ...(enrichedBound ? { boundSession: enrichedBound } : {}),
+          chatOverrides: enrichedOverrides,
+        },
+      }
+    }
+    const updated = await this.workspaces.updateBot(id, normalizedInput)
     this.log('info', `更新了机器人 ${updated.config.name} 配置`, { botId: updated.config.id })
     await this.reconcileFeishuPool()
     this.emitEvent({ type: 'bots_changed' })
@@ -206,18 +253,14 @@ export class BotRuntime extends EventEmitter {
 
   async validateBoundSession(bound: BoundSession): Promise<{ ok: true; title?: string; directory?: string }> {
     const profile = await this.harnesses.resolveProfile(bound.harness, bound.command, bound.home)
-    await this.harnesses.checkSession(profile, bound.sessionId, bound.directory)
-    if (bound.harness === 'antigravity') {
-      const info = antigravitySessionInfo(profile.home, bound.sessionId)
-      if (info) {
-        return {
-          ok: true,
-          ...(info.title ? { title: info.title } : {}),
-          ...(info.directories[0] ? { directory: info.directories[0] } : {}),
-        }
-      }
+    const detected = await detectNativeSessionMeta(profile, bound.sessionId)
+    const effectiveDirectory = detected?.directory ?? bound.directory
+    await this.harnesses.checkSession(profile, bound.sessionId, effectiveDirectory ?? homedir())
+    return {
+      ok: true,
+      ...(detected?.title ? { title: detected.title } : {}),
+      ...(effectiveDirectory ? { directory: effectiveDirectory } : {}),
     }
-    return { ok: true }
   }
 
   async listAntigravityProjects(): Promise<AntigravityProjectInfo[]> {
@@ -546,10 +589,15 @@ export class BotRuntime extends EventEmitter {
     let sessionRecord = existingSession
     if (!sessionRecord && boundTarget) {
       // Bound session: share one BotSessionRecord per bound native session ID so all turns appear together in Chats.
-      const boundThreadKey = `bound:${boundTarget.harness}:${boundTarget.sessionId}`
+      const enrichedTarget = await this.enrichBoundTarget(boundTarget)
+      const effectiveDir = enrichedTarget.directory ?? bot.boundProject ?? botDir
+      const boundThreadKey = `bound:${enrichedTarget.harness}:${enrichedTarget.sessionId}`
       sessionRecord = this.store.getSessionByThread(bot.id, boundThreadKey)
+      if (sessionRecord && sessionRecord.directory !== effectiveDir) {
+        sessionRecord = this.store.updateSession(sessionRecord.id, { directory: effectiveDir }) ?? sessionRecord
+      }
       if (!sessionRecord) {
-        const boundLabel = boundTarget.name?.trim()
+        const boundLabel = enrichedTarget.name?.trim()
         const sessionTitle =
           resolvedBinding.scope === 'group'
             ? boundLabel
@@ -570,12 +618,12 @@ export class BotRuntime extends EventEmitter {
           title: sessionTitle,
           originUserId: message.senderOpenId,
           originUserName: senderName,
-          harness: boundTarget.harness,
-          model: bot.harness.provider === boundTarget.harness ? bot.harness.model : undefined,
-          reasoningEffort: bot.harness.provider === boundTarget.harness ? bot.harness.reasoningEffort : undefined,
+          harness: enrichedTarget.harness,
+          model: bot.harness.provider === enrichedTarget.harness ? bot.harness.model : undefined,
+          reasoningEffort: bot.harness.provider === enrichedTarget.harness ? bot.harness.reasoningEffort : undefined,
           permissionMode: bot.permissionMode,
-          directory: boundTarget.directory,
-          nativeSessionId: boundTarget.sessionId,
+          directory: effectiveDir,
+          nativeSessionId: enrichedTarget.sessionId,
           bound: true,
           status: 'idle',
           turnCount: 0,

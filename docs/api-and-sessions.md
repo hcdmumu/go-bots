@@ -13,9 +13,9 @@
 3. **新建独立会话上下文（`sessionPolicy.mode === "isolated"`，兜底默认）**
    - 既未命中群绑定、也未开启 Bot 绑定时，每个新的飞书话题（`chatId:rootId`）或私聊线程都会在 `boundProject || botDir` 下自动新建独立原生会话，同线程后续回复自动续跑该会话。
 
-> **为什么需要「会话原工作目录（`directory`）」？**
-> 1. **运行时工作目录（`cwd`）**：实际执行 Agent CLI 时，子进程会以该目录作为 `cwd` 启动，Agent 执行终端命令或读写相对路径文件都会在该目录下进行；
-> 2. **CLI 定位与恢复依据**：Claude Code、Codex、DSH 都依赖创建时的 `cwd` 定位会话存储路径或校验恢复一致性，Antigravity 也会在校验与 ACP 回退恢复时使用该目录。
+> **工作目录（`directory`）如何确定？**
+> - **新建独立会话**：使用 `Bound project`（留空则用 Bot 自身工作区目录 `botDir`）。
+> - **绑定已有原生会话**：无需手动填写目录，系统在校验、保存与运行时会自动根据 `Session ID` 从本机原生会话元数据（Antigravity `conversation_summaries.db`、Codex / Claude Code / DSH 原生会话日志）反查其真实工作目录与标题并作为执行 `cwd`；仅在本地无元数据时回退 `Bound project || botDir`。
 
 ## 本地 HTTP API 参考
 

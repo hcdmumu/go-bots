@@ -45,7 +45,7 @@ export const BoundSessionSchema = z.object({
   harness: HarnessProviderSchema,
   sessionId: NativeSessionIdSchema,
   name: z.string().trim().max(120).optional(),
-  directory: AbsolutePathSchema,
+  directory: AbsolutePathSchema.optional(),
   command: CommandNameSchema.optional(),
   home: AbsolutePathSchema.optional(),
 })
