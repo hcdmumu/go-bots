@@ -19,7 +19,7 @@ export function App() {
   const [connectors, setConnectors] = useState<ConnectorWithRuntime[]>([])
   const [navMode, setNavMode] = useState<NavMode>('bot')
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
-  const [botTab, setBotTab] = useState<BotTab>('settings')
+  const [botTab, setBotTab] = useState<BotTab>('chats')
   const [fileToOpen, setFileToOpen] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
@@ -114,6 +114,9 @@ export function App() {
                   type="button"
                   className={`bot-nav-item ${isSelected ? 'active' : ''}`}
                   onClick={() => {
+                    if (selectedBotId !== item.config.id || navMode !== 'bot') {
+                      setBotTab('chats')
+                    }
                     setSelectedBotId(item.config.id)
                     setNavMode('bot')
                   }}
@@ -209,17 +212,17 @@ export function App() {
                   <nav className="topbar-tabs">
                     <button
                       type="button"
-                      className={`tab-btn ${botTab === 'settings' ? 'active' : ''}`}
-                      onClick={() => setBotTab('settings')}
-                    >
-                      <Settings size={14} /> Settings
-                    </button>
-                    <button
-                      type="button"
                       className={`tab-btn ${botTab === 'chats' ? 'active' : ''}`}
                       onClick={() => setBotTab('chats')}
                     >
                       <MessageSquare size={14} /> Chats ({selectedBot.sessionCount})
+                    </button>
+                    <button
+                      type="button"
+                      className={`tab-btn ${botTab === 'settings' ? 'active' : ''}`}
+                      onClick={() => setBotTab('settings')}
+                    >
+                      <Settings size={14} /> Settings
                     </button>
                     <button
                       type="button"
