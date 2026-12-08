@@ -16,6 +16,7 @@ import remarkGfm from 'remark-gfm'
 import type { BotSessionRecord, SessionDetailView } from '../../shared/types.ts'
 import { api } from '../api.ts'
 import { ConfirmModal } from './ConfirmModal.tsx'
+import { FloatingToast, type ToastNotice } from './FloatingToast.tsx'
 
 interface Props {
   botId: string
@@ -57,7 +58,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
   const [viewMode, setViewMode] = useState<'turns' | 'native'>('turns')
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<BotSessionRecord | null>(null)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null)
+  const [notice, setNotice] = useState<ToastNotice | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
 
   // Reset to page 1 when bot, search, or status filter changes.
@@ -120,12 +121,12 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     }
     if (deleteNative) {
       if (res.nativeDeleted) {
-        setNotice({ kind: 'success', text: `已删除会话记录及本机原生会话文件（共 ${res.deletedPaths.length} 项）。` })
+        setNotice({ id: Date.now(), kind: 'success', text: `已删除会话记录及本机原生会话文件（共 ${res.deletedPaths.length} 项）。` })
       } else if (res.warning) {
-        setNotice({ kind: 'warn', text: `已删除会话记录，但本机文件提示：${res.warning}` })
+        setNotice({ id: Date.now(), kind: 'warn', text: `已删除会话记录，但本机文件提示：${res.warning}` })
       }
     } else {
-      setNotice(null)
+      setNotice({ id: Date.now(), kind: 'success', text: `已删除会话「${session.title}」。` })
     }
     await loadPage()
   }
@@ -138,6 +139,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
 
   return (
     <div className="split-view">
+      <FloatingToast notice={notice} onClose={() => setNotice(null)} />
       {/* Left list of all sessions under this bot */}
       <div className="split-list">
         <div className="split-list-header">
@@ -347,11 +349,6 @@ export function BotChatsView({ botId, refreshTick }: Props) {
             </div>
 
             <div className="split-detail-body">
-              {notice && (
-                <div className={`banner ${notice.kind}`} style={{ marginBottom: 12 }}>
-                  {notice.text}
-                </div>
-              )}
               {detail.session.lastError && (
                 <div className="banner error" style={{ marginBottom: 12 }}>
                   {detail.session.lastError}

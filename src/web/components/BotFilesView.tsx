@@ -3,6 +3,7 @@ import { FileCode, FileText, Folder, Lock, Plus, RefreshCw, Save, Trash2 } from 
 import type { BotFileEntry } from '../../shared/types.ts'
 import { api } from '../api.ts'
 import { ConfirmModal } from './ConfirmModal.tsx'
+import { FloatingToast, type ToastNotice } from './FloatingToast.tsx'
 
 interface Props {
   botId: string
@@ -20,7 +21,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
   const [readonly, setReadonly] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [notice, setNotice] = useState<ToastNotice | null>(null)
   const [newTopic, setNewTopic] = useState('')
   const [confirmDeleteFile, setConfirmDeleteFile] = useState(false)
 
@@ -51,7 +52,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
       })
       .catch(err => {
         if (!active) return
-        setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+        setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
       })
     return () => {
       active = false
@@ -64,11 +65,11 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
     try {
       await api.writeFile(botId, selectedPath, content)
       setDirty(false)
-      setNotice({ kind: 'success', text: `已保存 ${selectedPath}` })
+      setNotice({ id: Date.now(), kind: 'success', text: `已保存 ${selectedPath}` })
       await reloadList()
       onFilesChanged()
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     } finally {
       setSaving(false)
     }
@@ -86,7 +87,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
       setSelectedPath(path)
       onFilesChanged()
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -94,12 +95,13 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
     try {
       await api.deleteFile(botId, selectedPath)
       setConfirmDeleteFile(false)
+      setNotice({ id: Date.now(), kind: 'success', text: `已删除 ${selectedPath}` })
       await reloadList()
       setSelectedPath('MEMORY.md')
       onFilesChanged()
     } catch (err) {
       setConfirmDeleteFile(false)
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -110,6 +112,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
 
   return (
     <div className="split-view">
+      <FloatingToast notice={notice} onClose={() => setNotice(null)} />
       <div className="split-list">
         <div className="split-list-header">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -214,7 +217,6 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
         </div>
 
         <div className="split-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {notice && <div className={`banner ${notice.kind}`}>{notice.text}</div>}
           <textarea
             className="textarea"
             style={{ flex: 1, minHeight: 420 }}

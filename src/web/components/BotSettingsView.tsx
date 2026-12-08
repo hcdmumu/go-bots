@@ -30,6 +30,7 @@ import type {
 } from '../../shared/types.ts'
 import { api, type ConnectorWithRuntime } from '../api.ts'
 import { ConfirmModal } from './ConfirmModal.tsx'
+import { FloatingToast, type ToastNotice } from './FloatingToast.tsx'
 
 interface Props {
   summary: BotSummary
@@ -53,7 +54,10 @@ export function BotSettingsView({
   const [draft, setDraft] = useState<BotConfig>(summary.config)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [notice, setNotice] = useState<ToastNotice | null>(null)
+  const pushNotice = useCallback((kind: ToastNotice['kind'], text: string) => {
+    setNotice({ id: Date.now(), kind, text })
+  }, [])
 
   const [catalog, setCatalog] = useState<HarnessModelCatalog | null>(null)
   const [loadingModels, setLoadingModels] = useState(false)
@@ -86,17 +90,17 @@ export function BotSettingsView({
       const result = await api.discoverModels({ provider })
       setCatalog(result)
       if (notifyResult) {
-        setNotice({ kind: 'success', text: `已获取 ${result.models.length} 个可用模型。` })
+        pushNotice('success', `已获取 ${result.models.length} 个可用模型。`)
       }
     } catch (err) {
       setCatalog(null)
       if (notifyResult) {
-        setNotice({ kind: 'error', text: `获取模型列表失败：${err instanceof Error ? err.message : String(err)}` })
+        pushNotice('error', `获取模型列表失败：${err instanceof Error ? err.message : String(err)}`)
       }
     } finally {
       setLoadingModels(false)
     }
-  }, [])
+  }, [pushNotice])
 
   // Auto-discover models whenever bot or selected harness changes.
   useEffect(() => {
@@ -145,9 +149,9 @@ export function BotSettingsView({
         feishu: draft.feishu,
       })
       setDirty(false)
-      setNotice({ kind: 'success', text: '设置已保存并立即生效。' })
+      pushNotice('success', '设置已保存并立即生效。')
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      pushNotice('error', err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
     }
@@ -158,9 +162,9 @@ export function BotSettingsView({
     setDraft(prev => ({ ...prev, active: nextActive }))
     try {
       await onUpdate(draft.id, { active: nextActive })
-      setNotice({ kind: 'success', text: nextActive ? 'Bot 已激活。' : 'Bot 已暂停。' })
+      pushNotice('success', nextActive ? 'Bot 已激活。' : 'Bot 已暂停。')
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      pushNotice('error', err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -174,9 +178,9 @@ export function BotSettingsView({
         sessionId: draft.sessionPolicy.boundSession.sessionId.trim(),
         directory: draft.sessionPolicy.boundSession.directory.trim(),
       })
-      setNotice({ kind: 'success', text: '已验证目标原生会话存在且目录一致，可以续跑。' })
+      pushNotice('success', '已验证目标原生会话存在且目录一致，可以续跑。')
     } catch (err) {
-      setNotice({ kind: 'error', text: `会话校验失败：${err instanceof Error ? err.message : String(err)}` })
+      pushNotice('error', `会话校验失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setValidatingSession(false)
     }
@@ -191,7 +195,7 @@ export function BotSettingsView({
       setFeishuChats(chats)
       if (chats[0] && !selectedMemberChatId) setSelectedMemberChatId(chats[0].chatId)
     } catch (err) {
-      setNotice({ kind: 'error', text: `拉取飞书群失败：${err instanceof Error ? err.message : String(err)}` })
+      pushNotice('error', `拉取飞书群失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setLoadingChats(false)
     }
@@ -205,7 +209,7 @@ export function BotSettingsView({
       const members = await api.fetchConnectorMembers(draft.feishu.connectorId, chatId)
       setChatMembers(members)
     } catch (err) {
-      setNotice({ kind: 'error', text: `拉取群成员失败：${err instanceof Error ? err.message : String(err)}` })
+      pushNotice('error', `拉取群成员失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setLoadingMembers(false)
     }
@@ -259,9 +263,9 @@ export function BotSettingsView({
 
   return (
     <div className="content-scroll">
-      <div className="settings-container">
-        {notice && <div className={`banner ${notice.kind}`}>{notice.text}</div>}
+      <FloatingToast notice={notice} onClose={() => setNotice(null)} />
 
+      <div className="settings-container">
         {draft.feishu.connectorId &&
           draft.feishu.whoCanAsk.mode !== 'anyone' &&
           !draft.feishu.whoCanAsk.ownerOpenId.trim() &&
@@ -1175,6 +1179,16 @@ export function BotSettingsView({
           </div>
         </div>
       </div>
+
+      {dirty && (
+        <div className="sticky-save-bar">
+          <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>有未保存的设置更改</span>
+          <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={saveAll}>
+            <Save size={13} />
+            {saving ? '保存中…' : '保存更改'}
+          </button>
+        </div>
+      )}
 
       {confirmDeleteBot && (
         <ConfirmModal

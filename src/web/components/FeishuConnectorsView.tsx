@@ -13,6 +13,7 @@ import {
 import type { FeishuChatItem } from '../../shared/types.ts'
 import { api, type ConnectorWithRuntime, type FeishuGuideData } from '../api.ts'
 import { ConfirmModal } from './ConfirmModal.tsx'
+import { FloatingToast, type ToastNotice } from './FloatingToast.tsx'
 
 interface Props {
   connectors: ConnectorWithRuntime[]
@@ -47,7 +48,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
 
   const [busy, setBusy] = useState(false)
   const [copiedJson, setCopiedJson] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [notice, setNotice] = useState<ToastNotice | null>(null)
   const [chatsByConnector, setChatsByConnector] = useState<Record<string, FeishuChatItem[]>>({})
   const [confirmDeleteConnector, setConfirmDeleteConnector] = useState<ConnectorWithRuntime | null>(null)
 
@@ -73,11 +74,12 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
       setAppSecret('')
       await onChanged()
       setNotice({
+        id: Date.now(),
         kind: 'success',
         text: `已成功接入飞书机器人 ${created.name} (${created.appId})！如果是新建应用，请点击下方卡片的「开启临时长连接」，再去飞书后台保存长连接并发布应用。`,
       })
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     } finally {
       setBusy(false)
     }
@@ -95,9 +97,9 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
       setImportCli('')
       setImportName('')
       await onChanged()
-      setNotice({ kind: 'success', text: `已导入本地飞书机器人 ${created.name} (${created.appId})。` })
+      setNotice({ id: Date.now(), kind: 'success', text: `已导入本地飞书机器人 ${created.name} (${created.appId})。` })
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     } finally {
       setBusy(false)
     }
@@ -113,7 +115,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
       }
       await onChanged()
     } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+      setNotice({ id: Date.now(), kind: 'error', text: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -123,15 +125,16 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
       const chats = await api.fetchConnectorChats(connectorId)
       setChatsByConnector(prev => ({ ...prev, [connectorId]: chats }))
       if (chats.length === 0) {
-        setNotice({ kind: 'success', text: '接口验证通过，但该机器人尚未加入任何群聊。请在飞书群里添加该机器人。' })
+        setNotice({ id: Date.now(), kind: 'success', text: '接口验证通过，但该机器人尚未加入任何群聊。请在飞书群里添加该机器人。' })
       }
     } catch (err) {
-      setNotice({ kind: 'error', text: `拉取群聊失败：${err instanceof Error ? err.message : String(err)}` })
+      setNotice({ id: Date.now(), kind: 'error', text: `拉取群聊失败：${err instanceof Error ? err.message : String(err)}` })
     }
   }
 
   return (
     <div className="content-scroll">
+      <FloatingToast notice={notice} onClose={() => setNotice(null)} />
       <div className="settings-container">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
@@ -150,8 +153,6 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
             本机未检测到 <code>lark-cli</code>，请先在终端执行 <code>npm install -g @larksuite/cli</code> 后刷新页面。
           </div>
         )}
-
-        {notice && <div className={`banner ${notice.kind}`}>{notice.text}</div>}
 
         {/* Existing Connectors */}
         <div>
