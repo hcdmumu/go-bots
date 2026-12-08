@@ -44,6 +44,8 @@ export class AntigravityAcpError extends Error {
   }
 }
 
+class AntigravityTrajectoryNotLoadedError extends Error {}
+
 export interface AntigravityAcpClient {
   readonly capabilities: Record<string, unknown> | undefined
   request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined>
@@ -364,7 +366,7 @@ export async function withAntigravityAcp<T>(
   } else {
     const ephemeralRoot = options.ephemeral ? await mkdtemp(join(tmpdir(), 'gobots-agy-ephemeral-')) : undefined
     const spawnArgs = ephemeralRoot ? ['--gemini-dir', ephemeralRoot, '--app-data-dir', 'ephemeral', ...args] : args
-    conn = spawnAcpConn(program, spawnArgs, env, poolKey ? tmpdir() : cwd, ephemeralRoot)
+    conn = spawnAcpConn(program, spawnArgs, env, cwd, ephemeralRoot)
   }
 
   const onAbort = () => {
@@ -677,6 +679,9 @@ async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
       if (detail && /already running|currently running|session.*busy/i.test(detail) && turn.sessionId) {
         throw new SessionBusyError(`Antigravity session ${turn.sessionId} is currently running`)
       }
+      if (detail && /trajectory not found|not_found/i.test(detail) && turn.sessionId) {
+        throw new AntigravityTrajectoryNotLoadedError(detail)
+      }
       throw new Error(`Antigravity execution failed${detail ? `: ${detail}` : ''}`)
     }
     return (resultText ?? deltas.join('')).trim()
@@ -700,7 +705,14 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
   const defaultHome = join(homedir(), '.gemini', 'antigravity')
   // Use `agy --output-format stream-json` for the default Antigravity home so conversations join real projects and sync live with Antigravity Client.
   if (sameDirectory(turn.profile.home, defaultHome)) {
-    return runAntigravityCliPrint(turn)
+    try {
+      return await runAntigravityCliPrint(turn)
+    } catch (error) {
+      if (!(error instanceof AntigravityTrajectoryNotLoadedError)) throw error
+      turn.log?.(
+        `Antigravity 历史会话 ${turn.sessionId} 尚未加载到运行中的客户端内存，自动回退 ACP 从磁盘续跑（在客户端点开该会话一次后即可实时同步）`,
+      )
+    }
   }
 
   const program = executable(turn.profile.command)
@@ -710,7 +722,7 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
     ...antigravityDataFlags(turn.profile.home),
     ...(turn.permissionMode === 'full-access' ? ['--dangerously-skip-permissions'] : []),
   ]
-  const poolKey = JSON.stringify(['acp', program, ...args])
+  const poolKey = JSON.stringify(['acp', program, turn.directory, ...args])
   let sessionId: string | undefined
   const chunks: string[] = []
 
