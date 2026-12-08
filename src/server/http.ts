@@ -286,17 +286,27 @@ async function handleApi(
       const botId = decodeURIComponent(botSessionsMatch[1]!)
       const search = url.searchParams.get('search') ?? undefined
       const status = url.searchParams.get('status') ?? undefined
-      sendJson(res, 200, { sessions: runtime.listBotSessions(botId, { search, status }) })
+      const page = Number(url.searchParams.get('page') ?? 1)
+      const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
+      sendJson(res, 200, runtime.listBotSessionsPage(botId, { search, status, page, pageSize }))
       return
     }
 
     const sessionDetailMatch = /^\/api\/sessions\/([^/]+)$/.exec(pathname)
-    if (sessionDetailMatch && method === 'GET') {
+    if (sessionDetailMatch) {
       const sessionId = decodeURIComponent(sessionDetailMatch[1]!)
-      const detail = await runtime.getSessionDetail(sessionId)
-      if (!detail) return sendError(res, 404, 'Session not found')
-      sendJson(res, 200, detail)
-      return
+      if (method === 'GET') {
+        const detail = await runtime.getSessionDetail(sessionId)
+        if (!detail) return sendError(res, 404, 'Session not found')
+        sendJson(res, 200, detail)
+        return
+      }
+      if (method === 'DELETE') {
+        const deleted = runtime.deleteSession(sessionId)
+        if (!deleted) return sendError(res, 404, 'Session not found')
+        sendJson(res, 200, { ok: true })
+        return
+      }
     }
 
     const sessionStopMatch = /^\/api\/sessions\/([^/]+)\/stop$/.exec(pathname)

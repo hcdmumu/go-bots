@@ -80,19 +80,27 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listSessions: (botId: string, params?: { search?: string; status?: string }) => {
+  listSessions: (botId: string, params?: { search?: string; status?: string; page?: number; pageSize?: number }) => {
     const q = new URLSearchParams()
     if (params?.search) q.set('search', params.search)
     if (params?.status && params.status !== 'all') q.set('status', params.status)
+    if (params?.page) q.set('page', String(params.page))
+    if (params?.pageSize) q.set('pageSize', String(params.pageSize))
     const qs = q.toString() ? `?${q.toString()}` : ''
-    return request<{ sessions: BotSessionRecord[] }>(`/api/bots/${encodeURIComponent(botId)}/sessions${qs}`).then(
-      r => r.sessions,
-    )
+    return request<{
+      sessions: BotSessionRecord[]
+      total: number
+      page: number
+      pageSize: number
+      totalPages: number
+    }>(`/api/bots/${encodeURIComponent(botId)}/sessions${qs}`)
   },
   getSessionDetail: (sessionId: string) =>
     request<SessionDetailView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   stopSession: (sessionId: string) =>
     request<{ stopped: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' }),
+  deleteSession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
 
   discoverModels: (input: { provider: HarnessProvider; command?: string; home?: string; modelProvider?: string }) =>
     request<HarnessModelCatalog>('/api/harnesses/models', { method: 'POST', body: JSON.stringify(input) }),

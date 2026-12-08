@@ -186,6 +186,32 @@ export class BotStore {
     return sessions
   }
 
+  listSessionsPage(
+    botId: string,
+    query?: { search?: string; status?: string; page?: number; pageSize?: number },
+  ): { sessions: BotSessionRecord[]; total: number; page: number; pageSize: number; totalPages: number } {
+    const all = this.listSessions(botId, { search: query?.search, status: query?.status })
+    const pageSize = Math.min(Math.max(Math.trunc(query?.pageSize ?? 20), 1), 100)
+    const total = all.length
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    const page = Math.min(Math.max(Math.trunc(query?.page ?? 1), 1), totalPages)
+    const start = (page - 1) * pageSize
+    return {
+      sessions: all.slice(start, start + pageSize),
+      total,
+      page,
+      pageSize,
+      totalPages,
+    }
+  }
+
+  deleteSession(id: string): BotSessionRecord | undefined {
+    const existing = this.getSessionById(id)
+    if (!existing) return undefined
+    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+    return existing
+  }
+
   countSessions(botId: string): { total: number; running: number } {
     const row = this.db
       .prepare("SELECT COUNT(*) as total, SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) as running FROM sessions WHERE bot_id = ?")

@@ -38,9 +38,10 @@
 - `DELETE /api/bots/:id/file?path=memory/topic.md` — 删除非核心主题文件
 
 ### 会话与执行控制
-- `GET /api/bots/:id/sessions?search=&status=` — 查询某 Bot 下的所有会话
+- `GET /api/bots/:id/sessions?search=&status=&page=1&pageSize=20` — 分页查询某 Bot 下的会话（返回 `sessions`、`total`、`page`、`pageSize`、`totalPages`）
 - `GET /api/sessions/:sessionId` — 获取会话详情、飞书对话轮次与原生 Harness Transcript 预览
 - `POST /api/sessions/:sessionId/stop` — 立即中止正在运行的会话轮次
+- `DELETE /api/sessions/:sessionId` — 删除指定会话记录及其轮次（运行中会先中止；不删除本机原生 Harness 会话文件）
 
 ### Harness 探测与校验
 - `POST /api/harnesses/models` — 探测指定 Harness 的可用模型与思考强度

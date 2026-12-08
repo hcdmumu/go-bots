@@ -310,6 +310,25 @@ export class BotRuntime extends EventEmitter {
     return this.store.listSessions(botId, query)
   }
 
+  listBotSessionsPage(
+    botId: string,
+    query?: { search?: string; status?: string; page?: number; pageSize?: number },
+  ): { sessions: BotSessionRecord[]; total: number; page: number; pageSize: number; totalPages: number } {
+    return this.store.listSessionsPage(botId, query)
+  }
+
+  deleteSession(sessionRecordId: string): boolean {
+    const existing = this.store.getSessionById(sessionRecordId)
+    if (!existing) return false
+    this.stopSession(sessionRecordId)
+    const deleted = this.store.deleteSession(sessionRecordId)
+    if (!deleted) return false
+    this.log('info', `已删除会话记录：${deleted.title}`, { botId: deleted.botId, sessionId: deleted.id })
+    this.emitEvent({ type: 'session_updated', payload: { botId: deleted.botId, sessionId: deleted.id } })
+    this.emitEvent({ type: 'bots_changed' })
+    return true
+  }
+
   async getSessionDetail(sessionRecordId: string): Promise<SessionDetailView | undefined> {
     const session = this.store.getSessionById(sessionRecordId)
     if (!session) return undefined

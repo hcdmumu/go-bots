@@ -69,6 +69,53 @@ describe('HTTP API', () => {
     const readData = (await readRes.json()) as { content: string }
     expect(readData.content).toBe('# Updated Soul\n')
 
+    // Seed 3 sessions to test pagination & delete
+    const createdIds: string[] = []
+    for (let i = 1; i <= 3; i++) {
+      const s = runtime.store.createSession({
+        botId: bot.config.id,
+        source: 'feishu',
+        connectorId: 'c1',
+        chatId: 'oc_1',
+        chatName: 'Group',
+        chatType: 'group',
+        threadKey: `oc_1:om_${i}`,
+        rootMessageId: `om_${i}`,
+        title: `Session ${i}`,
+        originUserId: 'ou_1',
+        originUserName: 'Me',
+        harness: 'antigravity',
+        permissionMode: 'full-access',
+        directory: '/tmp',
+        bound: false,
+        status: 'completed',
+        turnCount: 1,
+        lastMessagePreview: `msg ${i}`,
+      })
+      createdIds.push(s.id)
+    }
+
+    const page1Res = await fetch(`${server.url}/api/bots/${bot.config.id}/sessions?page=1&pageSize=2`)
+    expect(page1Res.status).toBe(200)
+    const page1 = (await page1Res.json()) as { sessions: { id: string }[]; total: number; page: number; totalPages: number }
+    expect(page1.total).toBe(3)
+    expect(page1.totalPages).toBe(2)
+    expect(page1.sessions).toHaveLength(2)
+
+    const page2Res = await fetch(`${server.url}/api/bots/${bot.config.id}/sessions?page=2&pageSize=2`)
+    const page2 = (await page2Res.json()) as { sessions: { id: string }[]; page: number }
+    expect(page2.page).toBe(2)
+    expect(page2.sessions).toHaveLength(1)
+
+    const delSessionRes = await fetch(`${server.url}/api/sessions/${createdIds[0]}`, { method: 'DELETE' })
+    expect(delSessionRes.status).toBe(200)
+    const afterDel = (await (await fetch(`${server.url}/api/bots/${bot.config.id}/sessions?page=1&pageSize=2`)).json()) as {
+      total: number
+      totalPages: number
+    }
+    expect(afterDel.total).toBe(2)
+    expect(afterDel.totalPages).toBe(1)
+
     // Delete bot
     const delRes = await fetch(`${server.url}/api/bots/${bot.config.id}`, { method: 'DELETE' })
     expect(delRes.status).toBe(200)

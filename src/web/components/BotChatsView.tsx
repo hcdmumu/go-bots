@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react'
-import { Copy, ExternalLink, MessageSquare, RefreshCw, Search, Square, Terminal } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  MessageSquare,
+  RefreshCw,
+  Search,
+  Square,
+  Terminal,
+  Trash2,
+} from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BotSessionRecord, SessionDetailView } from '../../shared/types.ts'
@@ -9,6 +20,8 @@ interface Props {
   botId: string
   refreshTick: number
 }
+
+const PAGE_SIZE = 15
 
 function statusBadge(status: BotSessionRecord['status']) {
   switch (status) {
@@ -33,28 +46,40 @@ function formatTime(iso: string): string {
 
 export function BotChatsView({ botId, refreshTick }: Props) {
   const [sessions, setSessions] = useState<BotSessionRecord[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<SessionDetailView | null>(null)
   const [viewMode, setViewMode] = useState<'turns' | 'native'>('turns')
   const [loadingDetail, setLoadingDetail] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
 
+  // Reset to page 1 when bot, search, or status filter changes.
   useEffect(() => {
-    let active = true
-    api
-      .listSessions(botId, { search, status: statusFilter })
-      .then(list => {
-        if (!active) return
-        setSessions(list)
-        setSelectedId(prev => (prev && list.some(s => s.id === prev) ? prev : (list[0]?.id ?? null)))
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [botId, search, statusFilter, refreshTick])
+    setPage(1)
+  }, [botId, search, statusFilter])
+
+  const loadPage = useCallback(async () => {
+    const res = await api.listSessions(botId, {
+      search,
+      status: statusFilter,
+      page,
+      pageSize: PAGE_SIZE,
+    })
+    setSessions(res.sessions)
+    setTotal(res.total)
+    setTotalPages(res.totalPages)
+    if (res.page !== page) setPage(res.page)
+    setSelectedId(prev => (prev && res.sessions.some(s => s.id === prev) ? prev : (res.sessions[0]?.id ?? null)))
+  }, [botId, search, statusFilter, page])
+
+  useEffect(() => {
+    void loadPage().catch(() => {})
+  }, [loadPage, refreshTick])
 
   useEffect(() => {
     if (!selectedId) {
@@ -82,6 +107,21 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     await api.stopSession(selectedId)
     const updated = await api.getSessionDetail(selectedId)
     setDetail(updated)
+  }
+
+  const handleDeleteSession = async (session: BotSessionRecord) => {
+    if (!confirm(`确定删除会话「${session.title}」的记录吗？（不会删除本机原生 Harness 会话文件）`)) return
+    setDeletingId(session.id)
+    try {
+      await api.deleteSession(session.id)
+      if (selectedId === session.id) {
+        setSelectedId(null)
+        setDetail(null)
+      }
+      await loadPage()
+    } finally {
+      setDeletingId(null)
+    }
   }
 
   const copyCommand = async (cmd: string) => {
@@ -131,19 +171,39 @@ export function BotChatsView({ botId, refreshTick }: Props) {
             </div>
           ) : (
             sessions.map(session => (
-              <button
+              <div
                 key={session.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`list-item ${selectedId === session.id ? 'active' : ''}`}
                 onClick={() => setSelectedId(session.id)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setSelectedId(session.id)
+                  }
+                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {session.title}
                   </span>
-                  <span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0 }}>
-                    {formatTime(session.updatedAt)}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{formatTime(session.updatedAt)}</span>
+                    <button
+                      type="button"
+                      title="删除会话"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 4px', color: 'var(--text-dim)' }}
+                      disabled={deletingId === session.id}
+                      onClick={e => {
+                        e.stopPropagation()
+                        void handleDeleteSession(session)
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 </div>
                 <div
                   style={{
@@ -164,9 +224,43 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                     {session.chatName} · {session.turnCount} 轮
                   </span>
                 </div>
-              </button>
+              </div>
             ))
           )}
+        </div>
+
+        {/* Pagination footer */}
+        <div
+          style={{
+            padding: '8px 10px',
+            borderTop: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            fontSize: 12,
+            color: 'var(--text-muted)',
+          }}
+        >
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={page <= 1}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+          >
+            <ChevronLeft size={13} /> 上一页
+          </button>
+          <span>
+            {page} / {totalPages} 页（共 {total} 条）
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={page >= totalPages}
+            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+          >
+            下一页 <ChevronRight size={13} />
+          </button>
         </div>
       </div>
 
@@ -194,7 +288,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={`btn btn-sm ${viewMode === 'turns' ? 'btn-primary' : ''}`}
@@ -231,6 +325,14 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                 )}
                 <button
                   type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={deletingId === detail.session.id}
+                  onClick={() => void handleDeleteSession(detail.session)}
+                >
+                  <Trash2 size={12} /> 删除
+                </button>
+                <button
+                  type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => selectedId && api.getSessionDetail(selectedId).then(setDetail)}
                   disabled={loadingDetail}
@@ -241,7 +343,11 @@ export function BotChatsView({ botId, refreshTick }: Props) {
             </div>
 
             <div className="split-detail-body">
-              {detail.session.lastError && <div className="banner error" style={{ marginBottom: 12 }}>{detail.session.lastError}</div>}
+              {detail.session.lastError && (
+                <div className="banner error" style={{ marginBottom: 12 }}>
+                  {detail.session.lastError}
+                </div>
+              )}
 
               {viewMode === 'turns' ? (
                 <div className="transcript">
