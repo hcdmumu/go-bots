@@ -296,7 +296,8 @@ async function handleApi(
     if (sessionDetailMatch) {
       const sessionId = decodeURIComponent(sessionDetailMatch[1]!)
       if (method === 'GET') {
-        const detail = await runtime.getSessionDetail(sessionId)
+        const includeNative = url.searchParams.get('includeNative') === 'true'
+        const detail = await runtime.getSessionDetail(sessionId, { includeNative })
         if (!detail) return sendError(res, 404, 'Session not found')
         sendJson(res, 200, detail)
         return

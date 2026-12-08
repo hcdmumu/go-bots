@@ -426,13 +426,16 @@ export class BotRuntime extends EventEmitter {
     return { deleted: true, nativeDeleted, deletedPaths, ...(warning ? { warning } : {}) }
   }
 
-  async getSessionDetail(sessionRecordId: string): Promise<SessionDetailView | undefined> {
+  async getSessionDetail(
+    sessionRecordId: string,
+    options?: { includeNative?: boolean },
+  ): Promise<SessionDetailView | undefined> {
     const session = this.store.getSessionById(sessionRecordId)
     if (!session) return undefined
     const turns = this.store.listTurns(sessionRecordId)
     let nativeHistory: SessionDetailView['nativeHistory']
 
-    if (session.nativeSessionId) {
+    if (options?.includeNative && session.nativeSessionId) {
       const bot = await this.workspaces.getBotById(session.botId)
       const command = bot?.config.harness.provider === session.harness ? bot.config.harness.command : undefined
       const home = bot?.config.harness.provider === session.harness ? bot.config.harness.home : undefined

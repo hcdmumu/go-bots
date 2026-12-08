@@ -57,6 +57,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
   const [detail, setDetail] = useState<SessionDetailView | null>(null)
   const [viewMode, setViewMode] = useState<'turns' | 'native'>('turns')
   const [loadingDetail, setLoadingDetail] = useState(false)
+  const [loadingNative, setLoadingNative] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<BotSessionRecord | null>(null)
   const [notice, setNotice] = useState<ToastNotice | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
@@ -84,6 +85,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     void loadPage().catch(() => {})
   }, [loadPage, refreshTick])
 
+  // Fast path: load local SQLite turns immediately (< 5ms) without blocking on native CLI transcript preview.
   useEffect(() => {
     if (!selectedId) {
       setDetail(null)
@@ -92,9 +94,14 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     let active = true
     setLoadingDetail(true)
     api
-      .getSessionDetail(selectedId)
+      .getSessionDetail(selectedId, { includeNative: false })
       .then(data => {
-        if (active) setDetail(data)
+        if (!active) return
+        setDetail(prev =>
+          prev && prev.session.id === data.session.id && prev.nativeHistory
+            ? { ...data, nativeHistory: prev.nativeHistory }
+            : data,
+        )
       })
       .catch(() => {})
       .finally(() => {
@@ -105,10 +112,29 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     }
   }, [selectedId, refreshTick])
 
+  // Lazy path: only fetch native CLI transcript when the user opens the "原生 Transcript" tab.
+  useEffect(() => {
+    if (!selectedId || viewMode !== 'native') return
+    let active = true
+    setLoadingNative(true)
+    api
+      .getSessionDetail(selectedId, { includeNative: true })
+      .then(data => {
+        if (active) setDetail(data)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingNative(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [selectedId, viewMode, refreshTick])
+
   const stopRunning = async () => {
     if (!selectedId) return
     await api.stopSession(selectedId)
-    const updated = await api.getSessionDetail(selectedId)
+    const updated = await api.getSessionDetail(selectedId, { includeNative: viewMode === 'native' })
     setDetail(updated)
   }
 
@@ -311,7 +337,8 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                   className={`btn btn-sm ${viewMode === 'native' ? 'btn-primary' : ''}`}
                   onClick={() => setViewMode('native')}
                 >
-                  原生 Transcript ({detail.nativeHistory?.messages.length ?? 0})
+                  原生 Transcript
+                  {detail.nativeHistory ? ` (${detail.nativeHistory.messages.length})` : ''}
                 </button>
                 {detail.session.status === 'running' && (
                   <button type="button" className="btn btn-danger btn-sm" onClick={stopRunning}>
@@ -345,8 +372,10 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => selectedId && api.getSessionDetail(selectedId).then(setDetail)}
-                  disabled={loadingDetail}
+                  onClick={() =>
+                    selectedId && api.getSessionDetail(selectedId, { includeNative: viewMode === 'native' }).then(setDetail)
+                  }
+                  disabled={loadingDetail || loadingNative}
                 >
                   <RefreshCw size={13} />
                 </button>
@@ -396,6 +425,11 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                 </div>
               ) : (
                 <div className="transcript">
+                  {loadingNative && !detail.nativeHistory && (
+                    <div className="empty-state" style={{ padding: 28 }}>
+                      <div>正在加载原生 Transcript…</div>
+                    </div>
+                  )}
                   {detail.nativeHistory?.error && (
                     <div className="banner warn">无法读取原生 Transcript：{detail.nativeHistory.error}</div>
                   )}
@@ -433,9 +467,9 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                         )}
                       </div>
                     ))
-                  ) : (
+                  ) : !loadingNative ? (
                     <div style={{ color: 'var(--text-muted)' }}>暂无原生会话记录。</div>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>

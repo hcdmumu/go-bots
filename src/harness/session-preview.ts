@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { executable } from '../infra/executable.ts'
 import type { PreviewMessage } from '../shared/types.ts'
 import { antigravityDataFlags, antigravityEnv, checkAntigravity, withAntigravityAcp } from './antigravity-acp.ts'
@@ -197,43 +198,48 @@ export async function previewAntigravity(profile: ResolvedProfile, id: string, d
   const info = antigravitySessionInfo(profile.home, id)
   const running = busy || info?.status === 'CASCADE_RUN_STATUS_RUNNING'
   const resumeCommand = antigravityResumeCommand(profile, id, directory)
-  const transcriptPath = antigravityTranscriptPath(profile.home, id)
+  const transcriptCandidates = [
+    antigravityTranscriptPath(profile.home, id),
+    antigravityTranscriptPath(join(dirname(profile.home), 'antigravity-cli'), id),
+  ]
 
-  try {
-    const file = await open(transcriptPath, 'r')
+  for (const transcriptPath of transcriptCandidates) {
     try {
-      const { size } = await file.stat()
-      const start = Math.max(0, size - MAX_BYTES)
-      const data = Buffer.alloc(size - start)
-      let read = 0
-      while (read < data.length) {
-        const { bytesRead } = await file.read(data, read, data.length - read, start + read)
-        if (!bytesRead) break
-        read += bytesRead
-      }
-      const lines = data.toString('utf8', 0, read).split('\n').slice(start ? 1 : 0)
-      const messages: PreviewMessage[] = []
-      for (const line of lines.map(json).filter((entry): entry is Row => !!entry)) {
-        if (line.type === 'USER_INPUT' && typeof line.content === 'string') {
-          const text = unwrapAntigravityUserInput(line.content)
-          if (text) messages.push({ role: 'user', text })
-        } else if (line.type === 'PLANNER_RESPONSE') {
-          if (typeof line.content === 'string' && line.content.trim()) {
-            messages.push({ role: 'assistant', text: line.content })
-          }
-          for (const call of rows(line.tool_calls)) {
-            const name = typeof call.name === 'string' && call.name ? call.name : 'tool'
-            const args = call.args !== undefined ? JSON.stringify(call.args, null, 2) : ''
-            messages.push({ role: 'assistant', tool: name, text: args })
+      const file = await open(transcriptPath, 'r')
+      try {
+        const { size } = await file.stat()
+        const start = Math.max(0, size - MAX_BYTES)
+        const data = Buffer.alloc(size - start)
+        let read = 0
+        while (read < data.length) {
+          const { bytesRead } = await file.read(data, read, data.length - read, start + read)
+          if (!bytesRead) break
+          read += bytesRead
+        }
+        const lines = data.toString('utf8', 0, read).split('\n').slice(start ? 1 : 0)
+        const messages: PreviewMessage[] = []
+        for (const line of lines.map(json).filter((entry): entry is Row => !!entry)) {
+          if (line.type === 'USER_INPUT' && typeof line.content === 'string') {
+            const text = unwrapAntigravityUserInput(line.content)
+            if (text) messages.push({ role: 'user', text })
+          } else if (line.type === 'PLANNER_RESPONSE') {
+            if (typeof line.content === 'string' && line.content.trim()) {
+              messages.push({ role: 'assistant', text: line.content })
+            }
+            for (const call of rows(line.tool_calls)) {
+              const name = typeof call.name === 'string' && call.name ? call.name : 'tool'
+              const args = call.args !== undefined ? JSON.stringify(call.args, null, 2) : ''
+              messages.push({ role: 'assistant', tool: name, text: args })
+            }
           }
         }
+        return { ...history(messages, running, start > 0), resumeCommand }
+      } finally {
+        await file.close()
       }
-      return { ...history(messages, running, start > 0), resumeCommand }
-    } finally {
-      await file.close()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 
   const program = executable(profile.command)

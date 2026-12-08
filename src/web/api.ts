@@ -95,8 +95,10 @@ export const api = {
       totalPages: number
     }>(`/api/bots/${encodeURIComponent(botId)}/sessions${qs}`)
   },
-  getSessionDetail: (sessionId: string) =>
-    request<SessionDetailView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
+  getSessionDetail: (sessionId: string, options?: { includeNative?: boolean }) => {
+    const qs = options?.includeNative ? '?includeNative=true' : ''
+    return request<SessionDetailView>(`/api/sessions/${encodeURIComponent(sessionId)}${qs}`)
+  },
   stopSession: (sessionId: string) =>
     request<{ stopped: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' }),
   deleteSession: (sessionId: string, options?: { deleteNative?: boolean }) => {
