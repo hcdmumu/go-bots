@@ -1,18 +1,17 @@
 # HTTP API 与会话机制
 
-## 会话策略：独立上下文 vs 绑定特定会话
+## 会话策略与三级优先级：群绑定 ＞ Bot 绑定 ＞ 新建独立会话
 
-每个 Bot 通过 `sessionPolicy` 控制对话如何映射到底层 Harness 会话：
+群特定会话绑定与 Bot 级会话绑定**可以同时开启**，消息到达时严格按以下优先级匹配：
 
-1. **独立会话上下文（`mode: "isolated"`，默认）**
-   - 每个新的飞书话题（以 `chatId:rootId` 标识）或新私聊线程，都会在 `boundProject || botDir` 下开启一个全新的原生 Harness 会话。
-   - 同一飞书线程内的后续回复会自动定位到该会话并续跑，保持上下文连贯。
-2. **绑定特定会话（`mode: "bound"`）**
-   - 为整个 Bot 指定一个既有原生会话：`{ harness, sessionId, directory, command?, home? }`。
-   - 发往该 Bot 的所有飞书消息都会串行进入该指定会话，在原目录续跑，并在 `Chats` 页面归集到同一条「绑定会话」记录下。
-   - 保存前可在面板点击「校验会话」（调用 `POST /api/harnesses/validate-session`）确认该原生会话存在且目录一致。
-3. **群级会话覆盖（`chatOverrides`）**
-   - 可选的高级配置：在 `bot.json` 的 `sessionPolicy.chatOverrides[chatId]` 中为某个特定飞书群指定绑定会话，其余群保持默认策略。
+1. **飞书群特定会话绑定（`sessionPolicy.chatOverrides[chatId]`，最高优先级）**
+   - 命中目标飞书群的绑定配置时，优先续跑该群绑定的原生会话，覆盖 Bot 级默认绑定；
+   - 同一 Bot 下的其他群和私聊不受影响，继续按第 2、3 级策略执行。
+2. **Bot 默认绑定特定会话（`sessionPolicy.mode === "bound"`，次优先级）**
+   - 未命中群绑定时，若 Bot 开启了默认会话绑定，所有发往该 Bot 的消息串行续跑该指定原生会话。
+   - 保存前可在面板点击「校验会话」（调用 `POST /api/harnesses/validate-session`）确认目标原生会话存在且目录一致。
+3. **新建独立会话上下文（`sessionPolicy.mode === "isolated"`，兜底默认）**
+   - 既未命中群绑定、也未开启 Bot 绑定时，每个新的飞书话题（`chatId:rootId`）或私聊线程都会在 `boundProject || botDir` 下自动新建独立原生会话，同线程后续回复自动续跑该会话。
 
 ## 本地 HTTP API 参考
 

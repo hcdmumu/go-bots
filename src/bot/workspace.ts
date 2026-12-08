@@ -22,10 +22,11 @@ export function renderAgentsMd(bot: BotConfig, botDir: string, docsDir: string):
     ? `- Bound project directory: \`${bot.boundProject}\` (your active working directory).`
     : `- Standalone workspace: \`${botDir}\` (this folder is both your home and working directory).`
 
+  const groupOverrideCount = Object.keys(bot.sessionPolicy.chatOverrides).length
   const sessionLine =
     bot.sessionPolicy.mode === 'bound' && bot.sessionPolicy.boundSession
-      ? `- Session mode: **bound** to native \`${bot.sessionPolicy.boundSession.harness}\` session \`${bot.sessionPolicy.boundSession.sessionId}\`.`
-      : '- Session mode: **isolated** (each new Feishu thread starts an independent session; follow-ups in the same thread continue that session).'
+      ? `- Session mode: **bound** to native \`${bot.sessionPolicy.boundSession.harness}\` session \`${bot.sessionPolicy.boundSession.sessionId}\`${groupOverrideCount > 0 ? ` (with ${groupOverrideCount} group-specific session override(s) taking higher priority)` : ''}.`
+      : `- Session mode: **isolated** (each new Feishu thread starts an independent session; follow-ups in the same thread continue that session)${groupOverrideCount > 0 ? `, plus ${groupOverrideCount} group-specific bound session override(s)` : ''}.`
 
   return `# ${bot.name}
 
@@ -157,15 +158,24 @@ export class BotWorkspaceManager {
 
     const nextHarness = patch.harness ?? existing.config.harness
     const rawSessionPolicy = patch.sessionPolicy ?? existing.config.sessionPolicy
-    const nextSessionPolicy = rawSessionPolicy.boundSession
-      ? {
-          ...rawSessionPolicy,
-          boundSession: {
-            ...rawSessionPolicy.boundSession,
-            harness: nextHarness.provider,
-          },
-        }
-      : rawSessionPolicy
+    const syncedOverrides = Object.fromEntries(
+      Object.entries(rawSessionPolicy.chatOverrides).map(([chatId, target]) => [
+        chatId,
+        { ...target, harness: nextHarness.provider },
+      ]),
+    )
+    const nextSessionPolicy = {
+      ...rawSessionPolicy,
+      ...(rawSessionPolicy.boundSession
+        ? {
+            boundSession: {
+              ...rawSessionPolicy.boundSession,
+              harness: nextHarness.provider,
+            },
+          }
+        : {}),
+      chatOverrides: syncedOverrides,
+    }
 
     const updated = BotConfigSchema.parse({
       ...existing.config,

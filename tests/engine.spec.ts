@@ -305,4 +305,100 @@ describe('BotRuntime engine', () => {
     })
     expect(recordedTurns).toHaveLength(2)
   })
+
+  it('enforces session binding priority: group override > bot bound > new isolated session', async () => {
+    const bot = await runtime.createBot({ name: 'Priority Bot' })
+    await runtime.updateBot(bot.config.id, {
+      sessionPolicy: {
+        mode: 'bound',
+        boundSession: {
+          harness: 'antigravity',
+          sessionId: 'bot-default-session',
+          directory: '/tmp',
+        },
+        chatOverrides: {
+          oc_special_group: {
+            harness: 'antigravity',
+            sessionId: 'group-override-session',
+            directory: '/var',
+          },
+        },
+      },
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: true,
+        allowOtherGroups: true,
+        groups: [
+          { chatId: 'oc_special_group', name: 'Special', trigger: 'mention' },
+          { chatId: 'oc_normal_group', name: 'Normal', trigger: 'mention' },
+        ],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    // 1. Special group hits group override (priority 1) over bot binding
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_p1',
+      chatId: 'oc_special_group',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'in special group',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    // 2. Normal group falls through to bot default binding (priority 2)
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_p2',
+      chatId: 'oc_normal_group',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'in normal group',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    // 3. Turn off bot binding while keeping group override -> normal group opens new isolated session (priority 3)
+    await runtime.updateBot(bot.config.id, {
+      sessionPolicy: {
+        mode: 'isolated',
+        chatOverrides: {
+          oc_special_group: {
+            harness: 'antigravity',
+            sessionId: 'group-override-session',
+            directory: '/var',
+          },
+        },
+      },
+    })
+
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_p3',
+      chatId: 'oc_normal_group',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'now isolated',
+      mentionedBot: true,
+      createTime: new Date().toISOString(),
+    })
+
+    expect(recordedTurns).toHaveLength(3)
+    expect(recordedTurns[0]?.sessionId).toBe('group-override-session')
+    expect(recordedTurns[0]?.directory).toBe('/var')
+    expect(recordedTurns[1]?.sessionId).toBe('bot-default-session')
+    expect(recordedTurns[1]?.directory).toBe('/tmp')
+    expect(recordedTurns[2]?.sessionId).toBeUndefined()
+  })
 })

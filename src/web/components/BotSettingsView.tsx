@@ -76,6 +76,10 @@ export function BotSettingsView({
   const [manualChatName, setManualChatName] = useState('')
   const [manualWhitelistId, setManualWhitelistId] = useState('')
   const [manualWhitelistName, setManualWhitelistName] = useState('')
+  const [newOverrideChatId, setNewOverrideChatId] = useState('')
+  const [newOverrideSessionId, setNewOverrideSessionId] = useState('')
+  const [newOverrideDirectory, setNewOverrideDirectory] = useState('')
+  const [validatingOverrideChatId, setValidatingOverrideChatId] = useState<string | null>(null)
   const [confirmDeleteBot, setConfirmDeleteBot] = useState(false)
 
   useEffect(() => {
@@ -126,19 +130,30 @@ export function BotSettingsView({
     setSaving(true)
     setNotice(null)
     try {
+      const syncedOverrides = Object.fromEntries(
+        Object.entries(draft.sessionPolicy.chatOverrides).map(([chatId, target]) => [
+          chatId.trim(),
+          {
+            harness: draft.harness.provider,
+            sessionId: target.sessionId.trim(),
+            directory: target.directory.trim(),
+          },
+        ]),
+      )
       const syncedSessionPolicy =
         draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession
           ? {
-              ...draft.sessionPolicy,
+              mode: 'bound' as const,
               boundSession: {
                 harness: draft.harness.provider,
                 sessionId: draft.sessionPolicy.boundSession.sessionId.trim(),
                 directory: draft.sessionPolicy.boundSession.directory.trim(),
               },
+              chatOverrides: syncedOverrides,
             }
           : {
-              ...draft.sessionPolicy,
               mode: 'isolated' as const,
+              chatOverrides: syncedOverrides,
             }
 
       await onUpdate(draft.id, {
@@ -194,6 +209,50 @@ export function BotSettingsView({
     } finally {
       setValidatingSession(false)
     }
+  }
+
+  const verifyOverrideSession = async (chatId: string, sessionId: string, directory: string) => {
+    setValidatingOverrideChatId(chatId)
+    setNotice(null)
+    try {
+      await api.validateBoundSession({
+        harness: draft.harness.provider,
+        sessionId: sessionId.trim(),
+        directory: directory.trim(),
+      })
+      pushNotice('success', `群 ${chatId} 绑定的原生会话校验通过。`)
+    } catch (err) {
+      pushNotice('error', `群绑定会话校验失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setValidatingOverrideChatId(null)
+    }
+  }
+
+  const addGroupSessionOverride = () => {
+    const chatId = newOverrideChatId.trim()
+    const sessionId = newOverrideSessionId.trim()
+    const directory = (newOverrideDirectory.trim() || draft.boundProject || summary.workspaceDir).trim()
+    if (!chatId || !sessionId) {
+      pushNotice('error', '请填写飞书群 ID 和要绑定的原生 Session ID。')
+      return
+    }
+    patchDraft(prev => ({
+      ...prev,
+      sessionPolicy: {
+        ...prev.sessionPolicy,
+        chatOverrides: {
+          ...prev.sessionPolicy.chatOverrides,
+          [chatId]: {
+            harness: prev.harness.provider,
+            sessionId,
+            directory,
+          },
+        },
+      },
+    }))
+    setNewOverrideChatId('')
+    setNewOverrideSessionId('')
+    setNewOverrideDirectory('')
   }
 
   const fetchChats = async () => {
@@ -626,9 +685,9 @@ export function BotSettingsView({
                 <div className="row-left">
                   <Link2 size={16} className="row-icon" />
                   <div>
-                    <div className="row-title">会话上下文模式</div>
+                    <div className="row-title">Bot 默认会话模式</div>
                     <div className="row-desc">
-                      默认每个新飞书话题独立新开会话；也可绑定到 {currentHarnessLabel} 的某一个特定原生会话
+                      优先级：<strong>1. 飞书群绑定会话 ＞ 2. Bot 默认绑定会话 ＞ 3. 按话题新建独立会话</strong>（两者可同时开启）
                     </div>
                   </div>
                 </div>
@@ -658,15 +717,15 @@ export function BotSettingsView({
                     }))
                   }}
                 >
-                  <option value="isolated">独立会话上下文（默认按线程新建）</option>
-                  <option value="bound">绑定特定原生会话</option>
+                  <option value="isolated">新建独立会话（默认按话题新建）</option>
+                  <option value="bound">Bot 绑定特定原生会话</option>
                 </select>
               </div>
 
               {draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
                   <div className="field">
-                    <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
+                    <label className="field-label">{currentHarnessLabel} 原生 Session ID（Bot 级默认绑定）</label>
                     <input
                       className="input mono"
                       placeholder="输入原生 Session ID（UUID 或 DSH session ID）"
@@ -721,6 +780,175 @@ export function BotSettingsView({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Per-group session bindings (highest priority) */}
+            <div className="group-row stack">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div className="row-left">
+                  <Link2 size={16} className="row-icon" />
+                  <div>
+                    <div className="row-title">飞书群特定会话绑定（最高优先级）</div>
+                    <div className="row-desc">
+                      为指定飞书群单独绑定一个 {currentHarnessLabel} 原生会话；命中时优先于上方的 Bot 级绑定，其他群继续走 Bot 默认策略
+                    </div>
+                  </div>
+                </div>
+                <span className="badge">{Object.keys(draft.sessionPolicy.chatOverrides).length} 个群绑定</span>
+              </div>
+
+              {Object.entries(draft.sessionPolicy.chatOverrides).length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {Object.entries(draft.sessionPolicy.chatOverrides).map(([chatId, target]) => {
+                    const groupName =
+                      draft.feishu.groups.find(g => g.chatId === chatId)?.name ??
+                      feishuChats.find(c => c.chatId === chatId)?.name
+                    return (
+                      <div
+                        key={chatId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '8px 10px',
+                          borderRadius: 7,
+                          background: '#141416',
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong>{groupName || chatId}</strong>
+                            <span className="badge accent">群绑定优先</span>
+                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                              {chatId}
+                            </span>
+                          </div>
+                          <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                            Session: {target.sessionId}
+                          </div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                            目录: {target.directory}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={validatingOverrideChatId === chatId}
+                            onClick={() => void verifyOverrideSession(chatId, target.sessionId, target.directory)}
+                          >
+                            <CheckCircle2 size={12} />
+                            {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              patchDraft(prev => {
+                                const next = { ...prev.sessionPolicy.chatOverrides }
+                                delete next[chatId]
+                                return {
+                                  ...prev,
+                                  sessionPolicy: { ...prev.sessionPolicy, chatOverrides: next },
+                                }
+                              })
+                            }
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              <div
+                style={{
+                  background: '#141416',
+                  border: '1px solid var(--border)',
+                  borderRadius: 8,
+                  padding: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="field-label">飞书群（选择已配置群或手动输入群 ID）</label>
+                    {(() => {
+                      const knownGroups: Array<{ chatId: string; name: string }> = [
+                        ...draft.feishu.groups.map(g => ({ chatId: g.chatId, name: g.name || g.chatId })),
+                        ...feishuChats
+                          .filter(c => !draft.feishu.groups.some(g => g.chatId === c.chatId))
+                          .map(c => ({ chatId: c.chatId, name: c.name })),
+                      ]
+                      const matchedKnown = knownGroups.some(g => g.chatId === newOverrideChatId)
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {knownGroups.length > 0 && (
+                            <select
+                              className="select"
+                              value={matchedKnown ? newOverrideChatId : '__manual__'}
+                              onChange={e => {
+                                if (e.target.value === '__manual__') {
+                                  if (matchedKnown) setNewOverrideChatId('')
+                                } else {
+                                  setNewOverrideChatId(e.target.value)
+                                }
+                              }}
+                            >
+                              <option value="__manual__">手动输入群 ID…</option>
+                              {knownGroups.map(g => (
+                                <option key={g.chatId} value={g.chatId}>
+                                  {g.name === g.chatId ? g.chatId : `${g.name} (${g.chatId})`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {(!matchedKnown || knownGroups.length === 0) && (
+                            <input
+                              className="input mono"
+                              placeholder="oc_xxxxxxxx"
+                              value={newOverrideChatId}
+                              onChange={e => setNewOverrideChatId(e.target.value)}
+                            />
+                          )}
+                        </div>
+                      )
+                    })()}
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
+                    <input
+                      className="input mono"
+                      placeholder="UUID 或 DSH session ID"
+                      value={newOverrideSessionId}
+                      onChange={e => setNewOverrideSessionId(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input mono"
+                    style={{ flex: 1 }}
+                    placeholder={`会话原工作目录（留空默认 ${draft.boundProject || summary.workspaceDir}）`}
+                    value={newOverrideDirectory}
+                    onChange={e => setNewOverrideDirectory(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={addGroupSessionOverride}
+                    disabled={!newOverrideChatId.trim() || !newOverrideSessionId.trim()}
+                  >
+                    添加群绑定
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -409,11 +409,20 @@ export class BotRuntime extends EventEmitter {
 
   // --- Feishu Message Routing & Execution ---
 
-  private resolveBoundTarget(bot: BotConfig, chatId: string): BoundSession | undefined {
+  /**
+   * Session binding priority:
+   * 1. Group-specific bound session (`chatOverrides[chatId]`)
+   * 2. Bot-level bound session (`mode === 'bound' && boundSession`)
+   * 3. New isolated session per Feishu thread (`undefined`)
+   */
+  private resolveBoundTarget(
+    bot: BotConfig,
+    chatId: string,
+  ): { scope: 'group' | 'bot'; target: BoundSession } | undefined {
     const override = bot.sessionPolicy.chatOverrides[chatId]
-    if (override) return override
+    if (override) return { scope: 'group', target: override }
     if (bot.sessionPolicy.mode === 'bound' && bot.sessionPolicy.boundSession) {
-      return bot.sessionPolicy.boundSession
+      return { scope: 'bot', target: bot.sessionPolicy.boundSession }
     }
     return undefined
   }
@@ -518,7 +527,8 @@ export class BotRuntime extends EventEmitter {
     existingSession: BotSessionRecord | undefined,
   ): Promise<void> {
     const botDir = this.workspaces.botDir(bot.slug)
-    const boundTarget = this.resolveBoundTarget(bot, message.chatId)
+    const resolvedBinding = this.resolveBoundTarget(bot, message.chatId)
+    const boundTarget = resolvedBinding?.target
     const chatName = this.resolveChatName(bot, connector.id, message.chatId, message.chatType)
     const senderName = this.resolveUserName(bot, connector, message.senderOpenId, message.senderName)
 
@@ -528,6 +538,7 @@ export class BotRuntime extends EventEmitter {
       const boundThreadKey = `bound:${boundTarget.harness}:${boundTarget.sessionId}`
       sessionRecord = this.store.getSessionByThread(bot.id, boundThreadKey)
       if (!sessionRecord) {
+        const titlePrefix = resolvedBinding.scope === 'group' ? '群绑定会话' : 'Bot 绑定会话'
         sessionRecord = this.store.createSession({
           botId: bot.id,
           source: 'feishu',
@@ -537,7 +548,7 @@ export class BotRuntime extends EventEmitter {
           chatType: message.chatType,
           threadKey: boundThreadKey,
           rootMessageId: message.rootId ?? message.messageId,
-          title: `绑定会话 (${boundTarget.harness}) · ${chatName}`,
+          title: `${titlePrefix} · ${resolvedBinding.scope === 'group' ? chatName : bot.name}`,
           originUserId: message.senderOpenId,
           originUserName: senderName,
           harness: boundTarget.harness,
