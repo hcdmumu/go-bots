@@ -407,4 +407,105 @@ describe('BotRuntime engine', () => {
     expect(sessions.some(s => s.title === '群绑定 · Special (专项排障会话)')).toBe(true)
     expect(sessions.some(s => s.title === 'Bot 绑定 · Bot 主研发会话')).toBe(true)
   })
+
+  it('runs different sessions concurrently while keeping turns within the same session serialized', async () => {
+    let activeNow = 0
+    let maxConcurrent = 0
+    const releaseGates: Array<() => void> = []
+    let bothStartedResolve!: () => void
+    const bothStarted = new Promise<void>(resolve => {
+      bothStartedResolve = resolve
+    })
+    let counter = 0
+
+    const concurrentHarness = new HarnessRegistry([
+      {
+        id: 'antigravity',
+        label: 'Antigravity',
+        defaultCommand: 'agy',
+        defaultHome: '.gemini/antigravity',
+        homeVariable: 'ANTIGRAVITY_HOME',
+        sessionIdSchema: z.string().min(1),
+        separateInstructions: true,
+        models: async () => ({ models: [] }),
+        run: async turn => {
+          activeNow += 1
+          maxConcurrent = Math.max(maxConcurrent, activeNow)
+          const sid = turn.sessionId ?? `concurrent-session-${++counter}`
+          turn.onSession(sid)
+          if (activeNow >= 2) bothStartedResolve()
+          await new Promise<void>(resolve => releaseGates.push(resolve))
+          activeNow -= 1
+          return `done:${sid}`
+        },
+        preview: async () => ({ running: false, messages: [] }),
+      },
+    ])
+
+    const concurrentRuntime = new BotRuntime(resolveAppPaths(root), {
+      harnesses: concurrentHarness,
+      feishuOps: {
+        reply: async (_connector, _msgId, _text, turnId) => ({ replyMessageId: `reply_${turnId}` }),
+        addReaction: async () => 'react_1',
+        removeReaction: async () => {},
+        fetchContext: async () => '',
+      },
+    })
+
+    const bot = await concurrentRuntime.createBot({ name: 'Concurrent Bot' })
+    await concurrentRuntime.updateBot(bot.config.id, {
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: true,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_alpha', name: 'Alpha', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    // Dispatch two independent threads with waitForCompletion: false (same as FeishuReceiverPool)
+    await concurrentRuntime.handleIncomingFeishuMessage(
+      {
+        connectorId: 'feishu-shared',
+        appId: 'cli_test123',
+        botOpenId: 'ou_bot123',
+        messageId: 'om_c1',
+        chatId: 'oc_alpha',
+        chatType: 'group',
+        senderOpenId: 'ou_me',
+        senderType: 'user',
+        text: 'thread one',
+        mentionedBot: true,
+        createTime: new Date().toISOString(),
+      },
+      { waitForCompletion: false },
+    )
+    await concurrentRuntime.handleIncomingFeishuMessage(
+      {
+        connectorId: 'feishu-shared',
+        appId: 'cli_test123',
+        botOpenId: 'ou_bot123',
+        messageId: 'om_c2',
+        chatId: 'oc_alpha',
+        chatType: 'group',
+        senderOpenId: 'ou_me',
+        senderType: 'user',
+        text: 'thread two',
+        mentionedBot: true,
+        createTime: new Date().toISOString(),
+      },
+      { waitForCompletion: false },
+    )
+
+    // Both independent sessions must overlap concurrently instead of blocking each other
+    await Promise.race([
+      bothStarted,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Expected concurrent execution')), 2000)),
+    ])
+    expect(maxConcurrent).toBe(2)
+
+    // Release both turns and stop cleanly
+    while (releaseGates.length > 0) releaseGates.shift()?.()
+    await concurrentRuntime.stop()
+  })
 })

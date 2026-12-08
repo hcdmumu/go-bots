@@ -90,7 +90,7 @@ export class BotRuntime extends EventEmitter {
       fetchContext: options?.feishuOps?.fetchContext ?? fetchFeishuMessageContext,
     }
     this.pool = new FeishuReceiverPool(paths, {
-      onMessage: message => this.handleIncomingFeishuMessage(message),
+      onMessage: message => this.handleIncomingFeishuMessage(message, { waitForCompletion: false }),
       onStatusChange: status => this.emitEvent({ type: 'connectors_changed', payload: status }),
       onLog: entry => this.log(entry.level, entry.message, { connectorId: entry.connectorId }),
     })
@@ -510,7 +510,11 @@ export class BotRuntime extends EventEmitter {
   }
 
   /** Public so integration tests can inject Feishu messages directly without a live Feishu socket. */
-  async handleIncomingFeishuMessage(message: IncomingFeishuMessage): Promise<void> {
+  async handleIncomingFeishuMessage(
+    message: IncomingFeishuMessage,
+    options?: { waitForCompletion?: boolean },
+  ): Promise<void> {
+    const waitForCompletion = options?.waitForCompletion ?? true
     let connector = await this.connectors.get(message.connectorId)
     if (!connector) return
 
@@ -571,7 +575,7 @@ export class BotRuntime extends EventEmitter {
     await Promise.all(
       matchedBots.map(async ({ bot, existingSession }) => {
         if (!this.store.claimMessage(bot.id, message.messageId)) return
-        await this.enqueueBotMessage(bot, connector, message, threadKey, existingSession)
+        await this.enqueueBotMessage(bot, connector, message, threadKey, existingSession, waitForCompletion)
       }),
     )
   }
@@ -582,6 +586,7 @@ export class BotRuntime extends EventEmitter {
     message: IncomingFeishuMessage,
     threadKey: string,
     existingSession: BotSessionRecord | undefined,
+    waitForCompletion: boolean,
   ): Promise<void> {
     const botDir = this.workspaces.botDir(bot.slug)
     const resolvedBinding = this.resolveBoundTarget(bot, message.chatId)
@@ -671,17 +676,22 @@ export class BotRuntime extends EventEmitter {
     })
     this.emitEvent({ type: 'session_updated', payload: { botId: bot.id, sessionId: sessionRecord.id } })
 
-    // Initial state reaction: immediately mark received/processing upon acceptance.
-    const initialReactionId = await this.feishuOps.addReaction(connector, message.messageId, 'Typing')
+    // Initial state reaction: immediately mark received/processing upon acceptance (without blocking intake).
+    const initialReactionPromise = this.feishuOps
+      .addReaction(connector, message.messageId, 'Typing')
+      .catch(() => undefined)
 
-    const queueKey = sessionRecord.nativeSessionId
-      ? `${sessionRecord.harness}:${sessionRecord.nativeSessionId}`
-      : sessionRecord.id
+    // Bound sessions share a queue per native session ID; isolated sessions always use their stable sessionRecord.id
+    // so rapid follow-ups in the same thread stay serialized even if nativeSessionId is populated mid-turn.
+    const queueKey =
+      sessionRecord.bound && sessionRecord.nativeSessionId
+        ? `${sessionRecord.harness}:${sessionRecord.nativeSessionId}`
+        : sessionRecord.id
     const previous = this.sessionQueues.get(queueKey) ?? Promise.resolve()
     const next = previous
       .catch(() => {})
       .then(() =>
-        this.executeTurn(bot.id, connector, sessionRecord!.id, turn.id, message, boundTarget, initialReactionId),
+        this.executeTurn(bot.id, connector, sessionRecord!.id, turn.id, message, boundTarget, initialReactionPromise),
       )
       .finally(() => {
         if (this.sessionQueues.get(queueKey) === next) {
@@ -689,7 +699,17 @@ export class BotRuntime extends EventEmitter {
         }
       })
     this.sessionQueues.set(queueKey, next)
-    await next
+    if (waitForCompletion) {
+      await next
+    } else {
+      void next.catch(error => {
+        this.log('error', `会话队列执行异常: ${error instanceof Error ? error.message : String(error)}`, {
+          botId: bot.id,
+          connectorId: connector.id,
+          sessionId: sessionRecord!.id,
+        })
+      })
+    }
   }
 
   private async executeTurn(
@@ -699,11 +719,12 @@ export class BotRuntime extends EventEmitter {
     turnId: string,
     message: IncomingFeishuMessage,
     boundTarget: BoundSession | undefined,
-    initialReactionId?: string,
+    initialReactionPromise: Promise<string | undefined>,
   ): Promise<void> {
     const foundBot = await this.workspaces.getBotById(botId)
     const session = this.store.getSessionById(sessionRecordId)
     if (!foundBot || !session) {
+      const initialReactionId = await initialReactionPromise
       if (initialReactionId) {
         await this.feishuOps.removeReaction(connector, message.messageId, initialReactionId)
       }
@@ -712,6 +733,7 @@ export class BotRuntime extends EventEmitter {
     const { config: bot, dir: botDir } = foundBot
 
     if (!bot.active) {
+      const initialReactionId = await initialReactionPromise
       if (initialReactionId) {
         await this.feishuOps.removeReaction(connector, message.messageId, initialReactionId)
       }
@@ -844,6 +866,7 @@ export class BotRuntime extends EventEmitter {
       }
     } finally {
       this.runningControllers.delete(sessionRecordId)
+      const initialReactionId = await initialReactionPromise
       if (initialReactionId) {
         await this.feishuOps.removeReaction(connector, message.messageId, initialReactionId)
       }
