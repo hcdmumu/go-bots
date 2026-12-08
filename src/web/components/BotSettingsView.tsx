@@ -2,16 +2,23 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
+  AtSign,
   Bot,
   Brain,
   CheckCircle2,
   ChevronRight,
   Folder,
+  History,
+  KeyRound,
   Link2,
+  Lock,
+  MessageSquare,
+  MessagesSquare,
   Plug,
   RefreshCw,
   Save,
   Shield,
+  ShieldAlert,
   Smile,
   Trash2,
   Users,
@@ -486,144 +493,146 @@ export function BotSettingsView({
         <div>
           <div className="section-label">Agent</div>
           <div className="group-card">
-            <div className="group-row">
-              <div className="row-left">
-                <Bot size={16} className="row-icon" />
-                <div>
-                  <div className="row-title">Harness</div>
-                  <div className="row-desc">一个 Bot 绑定一个执行底层，支持 Antigravity、Codex、Claude Code、DSH</div>
-                </div>
-              </div>
-              <div className="row-right">
-                <select
-                  className="select"
-                  value={draft.harness.provider}
-                  onChange={e => {
-                    const nextProvider = e.target.value as HarnessProvider
-                    setCatalog(null)
-                    patchDraft(prev => ({
-                      ...prev,
-                      harness: { provider: nextProvider },
-                      sessionPolicy: prev.sessionPolicy.boundSession
-                        ? {
-                            ...prev.sessionPolicy,
-                            boundSession: {
-                              ...prev.sessionPolicy.boundSession,
-                              harness: nextProvider,
-                            },
-                          }
-                        : prev.sessionPolicy,
-                    }))
-                  }}
-                >
-                  {harnesses.map(h => (
-                    <option key={h.id} value={h.id}>
-                      {h.label} {h.available ? '' : '(未安装)'}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void discoverModels(draft.harness.provider, true)}
-                  disabled={loadingModels}
-                >
-                  <RefreshCw size={13} />
-                  {loadingModels ? '刷新中…' : '刷新模型'}
-                </button>
-              </div>
-            </div>
-
             <div className="group-row stack">
-              <div className="grid-2">
-                <div className="field">
-                  <label className="field-label">模型 (Model)</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div className="row-left">
+                  <Bot size={16} className="row-icon" />
+                  <div>
+                    <div className="row-title">Harness</div>
+                    <div className="row-desc">一个 Bot 绑定一个执行底层，支持 Antigravity、Codex、Claude Code、DSH</div>
+                  </div>
+                </div>
+                <div className="row-right">
                   <select
                     className="select"
-                    value={currentModelId}
+                    value={draft.harness.provider}
                     onChange={e => {
-                      const nextModel = e.target.value || undefined
-                      const nextMeta = modelOptions.find(m => m.id === nextModel)
+                      const nextProvider = e.target.value as HarnessProvider
+                      setCatalog(null)
                       patchDraft(prev => ({
                         ...prev,
-                        harness: {
-                          ...prev.harness,
-                          model: nextModel,
-                          reasoningEffort:
-                            prev.harness.reasoningEffort &&
-                            nextMeta &&
-                            nextMeta.efforts.length > 0 &&
-                            !nextMeta.efforts.includes(prev.harness.reasoningEffort)
-                              ? undefined
-                              : prev.harness.reasoningEffort,
-                        },
+                        harness: { provider: nextProvider },
+                        sessionPolicy: prev.sessionPolicy.boundSession
+                          ? {
+                              ...prev.sessionPolicy,
+                              boundSession: {
+                                ...prev.sessionPolicy.boundSession,
+                                harness: nextProvider,
+                              },
+                            }
+                          : prev.sessionPolicy,
                       }))
                     }}
                   >
-                    <option value="">
-                      {defaultModelLabel ? `默认（${defaultModelLabel}）` : '默认（跟随账号）'}
-                    </option>
-                    {currentModelId && !modelOptions.some(m => m.id === currentModelId) && (
-                      <option value={currentModelId}>{currentModelId}</option>
-                    )}
-                    {modelOptions.map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
+                    {harnesses.map(h => (
+                      <option key={h.id} value={h.id}>
+                        {h.label} {h.available ? '' : '(未安装)'}
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div className="field">
-                  <label className="field-label">思考强度 (Reasoning / Effort)</label>
-                  <select
-                    className="select"
-                    value={draft.harness.reasoningEffort ?? ''}
-                    onChange={e =>
-                      patchDraft(prev => ({
-                        ...prev,
-                        harness: { ...prev.harness, reasoningEffort: e.target.value || undefined },
-                      }))
-                    }
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void discoverModels(draft.harness.provider, true)}
+                    disabled={loadingModels}
                   >
-                    <option value="">默认</option>
-                    {draft.harness.reasoningEffort && !effortChoices.includes(draft.harness.reasoningEffort) && (
-                      <option value={draft.harness.reasoningEffort}>{draft.harness.reasoningEffort}</option>
-                    )}
-                    {effortChoices.map(level => (
-                      <option key={level} value={level}>
-                        {level}
-                      </option>
-                    ))}
-                  </select>
+                    <RefreshCw size={13} />
+                    {loadingModels ? '刷新中…' : '刷新模型'}
+                  </button>
                 </div>
               </div>
 
-              {draft.harness.provider === 'antigravity' && (
-                <div className="field">
-                  <label className="field-label">归属 Antigravity 项目（新建会话不再归入 CLI Project）</label>
-                  <select
-                    className="select"
-                    value={draft.harness.project ?? ''}
-                    onChange={e =>
-                      patchDraft(prev => ({
-                        ...prev,
-                        harness: { ...prev.harness, project: e.target.value || undefined },
-                      }))
-                    }
-                  >
-                    <option value="">自动匹配 Bound project 目录（未匹配时归入 CLI Project）</option>
-                    {draft.harness.project && !agyProjects.some(p => p.id === draft.harness.project) && (
-                      <option value={draft.harness.project}>{draft.harness.project}</option>
-                    )}
-                    {agyProjects.map(p => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
+              <div className="row-body">
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="field-label">模型 (Model)</label>
+                    <select
+                      className="select"
+                      value={currentModelId}
+                      onChange={e => {
+                        const nextModel = e.target.value || undefined
+                        const nextMeta = modelOptions.find(m => m.id === nextModel)
+                        patchDraft(prev => ({
+                          ...prev,
+                          harness: {
+                            ...prev.harness,
+                            model: nextModel,
+                            reasoningEffort:
+                              prev.harness.reasoningEffort &&
+                              nextMeta &&
+                              nextMeta.efforts.length > 0 &&
+                              !nextMeta.efforts.includes(prev.harness.reasoningEffort)
+                                ? undefined
+                                : prev.harness.reasoningEffort,
+                          },
+                        }))
+                      }}
+                    >
+                      <option value="">
+                        {defaultModelLabel ? `默认（${defaultModelLabel}）` : '默认（跟随账号）'}
                       </option>
-                    ))}
-                  </select>
+                      {currentModelId && !modelOptions.some(m => m.id === currentModelId) && (
+                        <option value={currentModelId}>{currentModelId}</option>
+                      )}
+                      {modelOptions.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label">思考强度 (Reasoning / Effort)</label>
+                    <select
+                      className="select"
+                      value={draft.harness.reasoningEffort ?? ''}
+                      onChange={e =>
+                        patchDraft(prev => ({
+                          ...prev,
+                          harness: { ...prev.harness, reasoningEffort: e.target.value || undefined },
+                        }))
+                      }
+                    >
+                      <option value="">默认</option>
+                      {draft.harness.reasoningEffort && !effortChoices.includes(draft.harness.reasoningEffort) && (
+                        <option value={draft.harness.reasoningEffort}>{draft.harness.reasoningEffort}</option>
+                      )}
+                      {effortChoices.map(level => (
+                        <option key={level} value={level}>
+                          {level}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              )}
+
+                {draft.harness.provider === 'antigravity' && (
+                  <div className="field">
+                    <label className="field-label">归属 Antigravity 项目（新建会话不再归入 CLI Project）</label>
+                    <select
+                      className="select"
+                      value={draft.harness.project ?? ''}
+                      onChange={e =>
+                        patchDraft(prev => ({
+                          ...prev,
+                          harness: { ...prev.harness, project: e.target.value || undefined },
+                        }))
+                      }
+                    >
+                      <option value="">自动匹配 Bound project 目录（未匹配时归入 CLI Project）</option>
+                      {draft.harness.project && !agyProjects.some(p => p.id === draft.harness.project) && (
+                        <option value={draft.harness.project}>{draft.harness.project}</option>
+                      )}
+                      {agyProjects.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="group-row">
@@ -674,10 +683,13 @@ export function BotSettingsView({
           <div className="section-label">Safety Guardrails（安全护栏）</div>
           <div className="group-card">
             <div className="group-row">
-              <div>
-                <div className="row-title">出站敏感凭据自动脱敏</div>
-                <div className="row-desc">
-                  回复发回飞书前自动拦截并打码私钥块、API Key、GitHub/AWS Token 与 .env 密钥值（脱敏记录写入全局日志）
+              <div className="row-left">
+                <KeyRound size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">出站敏感凭据自动脱敏</div>
+                  <div className="row-desc">
+                    回复发回飞书前自动拦截并打码私钥块、API Key、GitHub/AWS Token 与 .env 密钥值（脱敏记录写入全局日志）
+                  </div>
                 </div>
               </div>
               <button
@@ -696,10 +708,13 @@ export function BotSettingsView({
             </div>
 
             <div className="group-row">
-              <div>
-                <div className="row-title">群聊历史防提示词注入隔离</div>
-                <div className="row-desc">
-                  用不可信上下文边界包裹预拉取的群聊历史，防止群内其他成员的消息诱导 Bot 越权执行指令
+              <div className="row-left">
+                <ShieldAlert size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">群聊历史防提示词注入隔离</div>
+                  <div className="row-desc">
+                    用不可信上下文边界包裹预拉取的群聊历史，防止群内其他成员的消息诱导 Bot 越权执行指令
+                  </div>
                 </div>
               </div>
               <button
@@ -718,10 +733,13 @@ export function BotSettingsView({
             </div>
 
             <div className="group-row">
-              <div>
-                <div className="row-title">禁止外泄敏感文件与凭据</div>
-                <div className="row-desc">
-                  系统指令级约束：禁止向飞书发送 .env / SSH 私钥 / 本地凭据文件内容，禁止将密钥写入 MEMORY.md
+              <div className="row-left">
+                <Lock size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">禁止外泄敏感文件与凭据</div>
+                  <div className="row-desc">
+                    系统指令级约束：禁止向飞书发送 .env / SSH 私钥 / 本地凭据文件内容，禁止将密钥写入 MEMORY.md
+                  </div>
                 </div>
               </div>
               <button
@@ -753,12 +771,14 @@ export function BotSettingsView({
                   <div className="row-desc">留空则以 Bot 自身目录（{summary.workspaceDir}）作为工作区</div>
                 </div>
               </div>
-              <input
-                className="input mono"
-                placeholder="None (standalone) — 输入绝对路径以绑定到指定代码仓或工作目录"
-                value={draft.boundProject ?? ''}
-                onChange={e => patchDraft(prev => ({ ...prev, boundProject: e.target.value || undefined }))}
-              />
+              <div className="row-body">
+                <input
+                  className="input mono"
+                  placeholder="None (standalone) — 输入绝对路径以绑定到指定代码仓或工作目录"
+                  value={draft.boundProject ?? ''}
+                  onChange={e => patchDraft(prev => ({ ...prev, boundProject: e.target.value || undefined }))}
+                />
+              </div>
             </div>
 
             <div className="group-row stack">
@@ -806,7 +826,7 @@ export function BotSettingsView({
               </div>
 
               {draft.sessionPolicy.mode === 'bound' && draft.sessionPolicy.boundSession && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+                <div className="row-body" style={{ gap: 8, paddingTop: 2 }}>
                   <div className="grid-2">
                     <div className="field">
                       <label className="field-label">{currentHarnessLabel} 原生 Session ID（Bot 级默认绑定）</label>
@@ -901,146 +921,148 @@ export function BotSettingsView({
                 </div>
               </div>
 
-              {Object.entries(draft.sessionPolicy.chatOverrides).length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {Object.entries(draft.sessionPolicy.chatOverrides).map(([chatId, target]) => {
-                    const groupName =
-                      draft.feishu.groups.find(g => g.chatId === chatId)?.name ??
-                      feishuChats.find(c => c.chatId === chatId)?.name
-                    return (
-                      <div
-                        key={chatId}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                          padding: '8px 10px',
-                          borderRadius: 7,
-                          background: '#141416',
-                          border: '1px solid var(--border)',
-                        }}
-                      >
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <strong>{groupName || chatId}</strong>
-                            <span className="badge accent">群绑定优先</span>
-                            {target.name && <span className="badge">{target.name}</span>}
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                              {chatId}
-                            </span>
-                          </div>
-                          <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                            Session: {target.sessionId}
-                            {target.name ? ` · ${target.name}` : ''}
-                          </div>
-                          {target.directory && (
-                            <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                              目录: {target.directory}
+              <div className="row-body">
+                {Object.entries(draft.sessionPolicy.chatOverrides).length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {Object.entries(draft.sessionPolicy.chatOverrides).map(([chatId, target]) => {
+                      const groupName =
+                        draft.feishu.groups.find(g => g.chatId === chatId)?.name ??
+                        feishuChats.find(c => c.chatId === chatId)?.name
+                      return (
+                        <div
+                          key={chatId}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '8px 10px',
+                            borderRadius: 7,
+                            background: '#141416',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <strong>{groupName || chatId}</strong>
+                              <span className="badge accent">群绑定优先</span>
+                              {target.name && <span className="badge">{target.name}</span>}
+                              <span className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                                {chatId}
+                              </span>
                             </div>
-                          )}
+                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                              Session: {target.sessionId}
+                              {target.name ? ` · ${target.name}` : ''}
+                            </div>
+                            {target.directory && (
+                              <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                                目录: {target.directory}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={validatingOverrideChatId === chatId}
+                              onClick={() => void verifyOverrideSession(chatId, target.sessionId)}
+                            >
+                              <CheckCircle2 size={12} />
+                              {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() =>
+                                patchDraft(prev => {
+                                  const next = { ...prev.sessionPolicy.chatOverrides }
+                                  delete next[chatId]
+                                  return {
+                                    ...prev,
+                                    sessionPolicy: { ...prev.sessionPolicy, chatOverrides: next },
+                                  }
+                                })
+                              }
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={validatingOverrideChatId === chatId}
-                            onClick={() => void verifyOverrideSession(chatId, target.sessionId)}
-                          >
-                            <CheckCircle2 size={12} />
-                            {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() =>
-                              patchDraft(prev => {
-                                const next = { ...prev.sessionPolicy.chatOverrides }
-                                delete next[chatId]
-                                return {
-                                  ...prev,
-                                  sessionPolicy: { ...prev.sessionPolicy, chatOverrides: next },
-                                }
-                              })
-                            }
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+                      )
+                    })}
+                  </div>
+                )}
 
-              <div
-                style={{
-                  background: '#141416',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
-                  padding: 10,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div className="grid-2">
-                  <div className="field">
-                    <label className="field-label">选择飞书群</label>
-                    <select
-                      className="select"
-                      value={newOverrideChatId}
-                      onChange={e => setNewOverrideChatId(e.target.value)}
-                      disabled={!selectedConnector && allSelectableGroups.length === 0}
-                    >
-                      <option value="">
-                        {!selectedConnector && allSelectableGroups.length === 0
-                          ? '请先在下方连接飞书机器人…'
-                          : loadingChats && allSelectableGroups.length === 0
-                            ? '正在拉取飞书群列表…'
-                            : allSelectableGroups.length === 0
-                              ? '暂无已加入的飞书群（请将机器人拉入群后点刷新）'
-                              : '请选择要绑定会话的飞书群…'}
-                      </option>
-                      {allSelectableGroups.map(g => {
-                        const alreadyBound = Boolean(draft.sessionPolicy.chatOverrides[g.chatId])
-                        const baseLabel = g.name === g.chatId ? g.chatId : `${g.name} (${g.chatId})`
-                        return (
-                          <option key={g.chatId} value={g.chatId}>
-                            {alreadyBound ? `${baseLabel} · 已绑定` : baseLabel}
-                          </option>
-                        )
-                      })}
-                    </select>
+                <div
+                  style={{
+                    background: '#141416',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div className="grid-2">
+                    <div className="field">
+                      <label className="field-label">选择飞书群</label>
+                      <select
+                        className="select"
+                        value={newOverrideChatId}
+                        onChange={e => setNewOverrideChatId(e.target.value)}
+                        disabled={!selectedConnector && allSelectableGroups.length === 0}
+                      >
+                        <option value="">
+                          {!selectedConnector && allSelectableGroups.length === 0
+                            ? '请先在下方连接飞书机器人…'
+                            : loadingChats && allSelectableGroups.length === 0
+                              ? '正在拉取飞书群列表…'
+                              : allSelectableGroups.length === 0
+                                ? '暂无已加入的飞书群（请将机器人拉入群后点刷新）'
+                                : '请选择要绑定会话的飞书群…'}
+                        </option>
+                        {allSelectableGroups.map(g => {
+                          const alreadyBound = Boolean(draft.sessionPolicy.chatOverrides[g.chatId])
+                          const baseLabel = g.name === g.chatId ? g.chatId : `${g.name} (${g.chatId})`
+                          return (
+                            <option key={g.chatId} value={g.chatId}>
+                              {alreadyBound ? `${baseLabel} · 已绑定` : baseLabel}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
+                      <input
+                        className="input mono"
+                        placeholder="UUID 或 DSH session ID"
+                        value={newOverrideSessionId}
+                        onChange={e => setNewOverrideSessionId(e.target.value)}
+                      />
+                    </div>
                   </div>
                   <div className="field">
-                    <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
-                    <input
-                      className="input mono"
-                      placeholder="UUID 或 DSH session ID"
-                      value={newOverrideSessionId}
-                      onChange={e => setNewOverrideSessionId(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <div className="field">
-                  <label className="field-label">会话名称（方便记忆，留空可在校验/保存时自动读取）</label>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      className="input"
-                      style={{ flex: 1 }}
-                      placeholder="如：发布值班群专用会话"
-                      value={newOverrideSessionName}
-                      onChange={e => setNewOverrideSessionName(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={addGroupSessionOverride}
-                      disabled={!newOverrideChatId.trim() || !newOverrideSessionId.trim()}
-                    >
-                      添加群绑定
-                    </button>
+                    <label className="field-label">会话名称（方便记忆，留空可在校验/保存时自动读取）</label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1 }}
+                        placeholder="如：发布值班群专用会话"
+                        value={newOverrideSessionName}
+                        onChange={e => setNewOverrideSessionName(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={addGroupSessionOverride}
+                        disabled={!newOverrideChatId.trim() || !newOverrideSessionId.trim()}
+                      >
+                        添加群绑定
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1166,7 +1188,7 @@ export function BotSettingsView({
               </div>
 
               {draft.feishu.whoCanAsk.mode !== 'anyone' && !selectedConnector?.defaultOwnerOpenId && (
-                <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+                <div className="row-body" style={{ fontSize: 12, color: 'var(--text-dim)' }}>
                   {selectedConnector
                     ? '当前飞书连接器尚未绑定 Owner：直接私聊机器人发一句话即可自动认主，或在「飞书连接器」管理中设置。'
                     : '请先在上方选择连接的飞书机器人，Owner 将自动继承该连接器。'}
@@ -1174,7 +1196,7 @@ export function BotSettingsView({
               )}
 
               {draft.feishu.whoCanAsk.mode === 'whitelist' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="row-body">
                   <div className="field">
                     <label className="field-label">白名单用户</label>
                     <div className="chip-list">
@@ -1287,9 +1309,12 @@ export function BotSettingsView({
 
             {/* DM & Group scope */}
             <div className="group-row">
-              <div>
-                <div className="row-title">接收私聊消息（DM）</div>
-                <div className="row-desc">允许有权限的用户直接私聊飞书机器人触发本 Bot</div>
+              <div className="row-left">
+                <MessageSquare size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">接收私聊消息（DM）</div>
+                  <div className="row-desc">允许有权限的用户直接私聊飞书机器人触发本 Bot</div>
+                </div>
               </div>
               <button
                 type="button"
@@ -1301,9 +1326,12 @@ export function BotSettingsView({
             </div>
 
             <div className="group-row">
-              <div>
-                <div className="row-title">接收其他已加入群的 @ 消息</div>
-                <div className="row-desc">未在下方单列的群里，只要 @ 机器人也会由本 Bot 响应</div>
+              <div className="row-left">
+                <AtSign size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">接收其他已加入群的 @ 消息</div>
+                  <div className="row-desc">未在下方单列的群里，只要 @ 机器人也会由本 Bot 响应</div>
+                </div>
               </div>
               <button
                 type="button"
@@ -1318,10 +1346,13 @@ export function BotSettingsView({
             </div>
 
             <div className="group-row">
-              <div>
-                <div className="row-title">自动附带飞书历史消息数</div>
-                <div className="row-desc">
-                  每轮对话自动预拉取最近 N 条群聊/线程消息作为上下文（范围 0–50；设为 0 则关闭自动预拉取）
+              <div className="row-left">
+                <History size={16} className="row-icon" />
+                <div>
+                  <div className="row-title">自动附带飞书历史消息数</div>
+                  <div className="row-desc">
+                    每轮对话自动预拉取最近 N 条群聊/线程消息作为上下文（范围 0–50；设为 0 则关闭自动预拉取）
+                  </div>
                 </div>
               </div>
               <div className="row-right">
@@ -1347,9 +1378,12 @@ export function BotSettingsView({
 
             <div className="group-row stack">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <div>
-                  <div className="row-title">指定接收的飞书群</div>
-                  <div className="row-desc">从已加入的飞书群中选择本 Bot 负责响应的群聊，并配置触发方式</div>
+                <div className="row-left">
+                  <MessagesSquare size={16} className="row-icon" />
+                  <div>
+                    <div className="row-title">指定接收的飞书群</div>
+                    <div className="row-desc">从已加入的飞书群中选择本 Bot 负责响应的群聊，并配置触发方式</div>
+                  </div>
                 </div>
                 {selectedConnector && (
                   <button
@@ -1364,120 +1398,122 @@ export function BotSettingsView({
                 )}
               </div>
 
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <select
-                  className="select"
-                  style={{ flex: 1, minWidth: 220 }}
-                  value={selectedAddGroupChatId}
-                  onChange={e => setSelectedAddGroupChatId(e.target.value)}
-                  disabled={!selectedConnector || availableGroupsToAdd.length === 0}
-                >
-                  <option value="">
-                    {!selectedConnector
-                      ? '请先在上方选择连接的飞书机器人…'
-                      : loadingChats && feishuChats.length === 0
-                        ? '正在拉取飞书群列表…'
-                        : feishuChats.length === 0
-                          ? '暂无已加入的飞书群（将机器人拉入群后点击刷新）'
-                          : availableGroupsToAdd.length === 0
-                            ? '所有已拉取的飞书群均已添加'
-                            : '选择要添加的飞书群…'}
-                  </option>
-                  {availableGroupsToAdd.map(chat => (
-                    <option key={chat.chatId} value={chat.chatId}>
-                      {chat.name === chat.chatId ? chat.chatId : `${chat.name} (${chat.chatId})`}
+              <div className="row-body">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    className="select"
+                    style={{ flex: 1, minWidth: 220 }}
+                    value={selectedAddGroupChatId}
+                    onChange={e => setSelectedAddGroupChatId(e.target.value)}
+                    disabled={!selectedConnector || availableGroupsToAdd.length === 0}
+                  >
+                    <option value="">
+                      {!selectedConnector
+                        ? '请先在上方选择连接的飞书机器人…'
+                        : loadingChats && feishuChats.length === 0
+                          ? '正在拉取飞书群列表…'
+                          : feishuChats.length === 0
+                            ? '暂无已加入的飞书群（将机器人拉入群后点击刷新）'
+                            : availableGroupsToAdd.length === 0
+                              ? '所有已拉取的飞书群均已添加'
+                              : '选择要添加的飞书群…'}
                     </option>
-                  ))}
-                </select>
-                <select
-                  className="select"
-                  style={{ width: 'auto' }}
-                  value={selectedAddGroupTrigger}
-                  onChange={e => setSelectedAddGroupTrigger(e.target.value as 'mention' | 'all')}
-                  disabled={!selectedConnector || availableGroupsToAdd.length === 0}
-                >
-                  <option value="mention">仅 @ 触发</option>
-                  <option value="all">全部消息</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={!selectedAddGroupChatId}
-                  onClick={() => {
-                    const chosen = availableGroupsToAdd.find(c => c.chatId === selectedAddGroupChatId)
-                    if (!chosen) return
-                    addGroupRule(chosen.chatId, chosen.name, selectedAddGroupTrigger)
-                    setSelectedAddGroupChatId('')
-                  }}
-                >
-                  添加群
-                </button>
-              </div>
+                    {availableGroupsToAdd.map(chat => (
+                      <option key={chat.chatId} value={chat.chatId}>
+                        {chat.name === chat.chatId ? chat.chatId : `${chat.name} (${chat.chatId})`}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="select"
+                    style={{ width: 'auto' }}
+                    value={selectedAddGroupTrigger}
+                    onChange={e => setSelectedAddGroupTrigger(e.target.value as 'mention' | 'all')}
+                    disabled={!selectedConnector || availableGroupsToAdd.length === 0}
+                  >
+                    <option value="mention">仅 @ 触发</option>
+                    <option value="all">全部消息</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!selectedAddGroupChatId}
+                    onClick={() => {
+                      const chosen = availableGroupsToAdd.find(c => c.chatId === selectedAddGroupChatId)
+                      if (!chosen) return
+                      addGroupRule(chosen.chatId, chosen.name, selectedAddGroupTrigger)
+                      setSelectedAddGroupChatId('')
+                    }}
+                  >
+                    添加群
+                  </button>
+                </div>
 
-              {draft.feishu.groups.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {draft.feishu.groups.map(group => (
-                    <div
-                      key={group.chatId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '7px 10px',
-                        borderRadius: 7,
-                        background: '#141416',
-                        border: '1px solid var(--border)',
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 500 }}>{group.name || group.chatId}</div>
-                        <div className="mono" style={{ color: 'var(--text-dim)', fontSize: 11 }}>
-                          {group.chatId}
+                {draft.feishu.groups.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {draft.feishu.groups.map(group => (
+                      <div
+                        key={group.chatId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 10px',
+                          borderRadius: 7,
+                          background: '#141416',
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 500 }}>{group.name || group.chatId}</div>
+                          <div className="mono" style={{ color: 'var(--text-dim)', fontSize: 11 }}>
+                            {group.chatId}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <select
+                            className="select"
+                            style={{ width: 'auto' }}
+                            value={group.trigger}
+                            onChange={e =>
+                              patchDraft(prev => ({
+                                ...prev,
+                                feishu: {
+                                  ...prev.feishu,
+                                  groups: prev.feishu.groups.map(item =>
+                                    item.chatId === group.chatId
+                                      ? { ...item, trigger: e.target.value as 'mention' | 'all' }
+                                      : item,
+                                  ),
+                                },
+                              }))
+                            }
+                          >
+                            <option value="mention">仅 @ 触发</option>
+                            <option value="all">全部消息</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              patchDraft(prev => ({
+                                ...prev,
+                                feishu: {
+                                  ...prev.feishu,
+                                  groups: prev.feishu.groups.filter(item => item.chatId !== group.chatId),
+                                },
+                              }))
+                            }
+                          >
+                            <X size={14} />
+                          </button>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <select
-                          className="select"
-                          style={{ width: 'auto' }}
-                          value={group.trigger}
-                          onChange={e =>
-                            patchDraft(prev => ({
-                              ...prev,
-                              feishu: {
-                                ...prev.feishu,
-                                groups: prev.feishu.groups.map(item =>
-                                  item.chatId === group.chatId
-                                    ? { ...item, trigger: e.target.value as 'mention' | 'all' }
-                                    : item,
-                                ),
-                              },
-                            }))
-                          }
-                        >
-                          <option value="mention">仅 @ 触发</option>
-                          <option value="all">全部消息</option>
-                        </select>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() =>
-                            patchDraft(prev => ({
-                              ...prev,
-                              feishu: {
-                                ...prev.feishu,
-                                groups: prev.feishu.groups.filter(item => item.chatId !== group.chatId),
-                              },
-                            }))
-                          }
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
