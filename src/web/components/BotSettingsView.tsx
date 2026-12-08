@@ -6,6 +6,7 @@ import {
   Bot,
   Brain,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Folder,
   History,
@@ -85,6 +86,7 @@ export function BotSettingsView({
   const [newOverrideSessionId, setNewOverrideSessionId] = useState('')
   const [newOverrideSessionName, setNewOverrideSessionName] = useState('')
   const [validatingOverrideChatId, setValidatingOverrideChatId] = useState<string | null>(null)
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({})
   const [confirmDeleteBot, setConfirmDeleteBot] = useState(false)
 
   useEffect(() => {
@@ -928,66 +930,98 @@ export function BotSettingsView({
                       const groupName =
                         draft.feishu.groups.find(g => g.chatId === chatId)?.name ??
                         feishuChats.find(c => c.chatId === chatId)?.name
+                      const expanded = Boolean(expandedOverrides[chatId])
+                      const toggleExpanded = () =>
+                        setExpandedOverrides(prev => ({ ...prev, [chatId]: !prev[chatId] }))
                       return (
                         <div
                           key={chatId}
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            padding: '8px 10px',
                             borderRadius: 7,
                             background: '#141416',
                             border: '1px solid var(--border)',
+                            overflow: 'hidden',
                           }}
                         >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div
+                            onClick={toggleExpanded}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 10,
+                              padding: '8px 10px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1, flexWrap: 'wrap' }}>
+                              {expanded ? (
+                                <ChevronDown size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                              ) : (
+                                <ChevronRight size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                              )}
                               <strong>{groupName || chatId}</strong>
                               <span className="badge accent">群绑定优先</span>
-                              {target.name && <span className="badge">{target.name}</span>}
-                              <span className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                                {chatId}
-                              </span>
+                              {target.name ? (
+                                <span className="badge">{target.name}</span>
+                              ) : (
+                                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                                  {target.sessionId.slice(0, 12)}…
+                                </span>
+                              )}
                             </div>
-                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                              Session: {target.sessionId}
-                              {target.name ? ` · ${target.name}` : ''}
+                            <div
+                              style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={validatingOverrideChatId === chatId}
+                                onClick={() => void verifyOverrideSession(chatId, target.sessionId)}
+                              >
+                                <CheckCircle2 size={12} />
+                                {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() =>
+                                  patchDraft(prev => {
+                                    const next = { ...prev.sessionPolicy.chatOverrides }
+                                    delete next[chatId]
+                                    return {
+                                      ...prev,
+                                      sessionPolicy: { ...prev.sessionPolicy, chatOverrides: next },
+                                    }
+                                  })
+                                }
+                              >
+                                <X size={14} />
+                              </button>
                             </div>
-                            {target.directory && (
-                              <div className="mono" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                                目录: {target.directory}
-                              </div>
-                            )}
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={validatingOverrideChatId === chatId}
-                              onClick={() => void verifyOverrideSession(chatId, target.sessionId)}
+                          {expanded && (
+                            <div
+                              className="mono"
+                              style={{
+                                padding: '8px 10px 10px 32px',
+                                borderTop: '1px solid var(--border)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 4,
+                                fontSize: 11.5,
+                                color: 'var(--text-muted)',
+                              }}
                             >
-                              <CheckCircle2 size={12} />
-                              {validatingOverrideChatId === chatId ? '校验中…' : '校验'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() =>
-                                patchDraft(prev => {
-                                  const next = { ...prev.sessionPolicy.chatOverrides }
-                                  delete next[chatId]
-                                  return {
-                                    ...prev,
-                                    sessionPolicy: { ...prev.sessionPolicy, chatOverrides: next },
-                                  }
-                                })
-                              }
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
+                              <div>群 ID: {chatId}</div>
+                              <div>Session ID: {target.sessionId}</div>
+                              {target.name && <div>会话名称: {target.name}</div>}
+                              {target.directory && (
+                                <div style={{ color: 'var(--text-dim)' }}>自动探测目录: {target.directory}</div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
