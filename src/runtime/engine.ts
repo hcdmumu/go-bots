@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { sanitizeOutboundReply, wrapUntrustedHistory } from '../bot/guardrails.ts'
 import { BotStore } from '../bot/store.ts'
 import { detectScopeOverlaps, evaluateScope, type IncomingFeishuMessage } from '../bot/scope.ts'
 import { BotWorkspaceManager } from '../bot/workspace.ts'
@@ -607,7 +608,7 @@ export class BotRuntime extends EventEmitter {
           ...(message.rootId ? { rootId: message.rootId } : {}),
           ...(message.parentId ? { parentId: message.parentId } : {}),
         }),
-        this.feishuOps.fetchContext(connector, message).catch(() => ''),
+        this.feishuOps.fetchContext(connector, message, bot.feishu.contextMessageCount).catch(() => ''),
       ])
 
       const senderLabel = this.resolveUserName(bot, connector, message.senderOpenId, message.senderName)
@@ -622,8 +623,9 @@ export class BotRuntime extends EventEmitter {
         message.chatType === 'p2p'
           ? `[Feishu DM from ${senderLabel} | ${metaParts.join(', ')}]`
           : `[Feishu Group "${session.chatName}" from ${senderLabel} | ${metaParts.join(', ')}]`
-      const prompt = recentContext
-        ? `${chatContext}\n\n${recentContext}\n\n[Current User Message]\n${message.text}`
+      const wrappedContext = wrapUntrustedHistory(recentContext, bot.guardrails.isolateUntrustedHistory)
+      const prompt = wrappedContext
+        ? `${chatContext}\n\n${wrappedContext}\n\n[Current User Message]\n${message.text}`
         : `${chatContext}\n${message.text}`
 
       const result = await this.harnesses.runTurn({
@@ -649,7 +651,18 @@ export class BotRuntime extends EventEmitter {
         },
       })
 
-      const replyText = result.text || '（已完成处理）'
+      let replyText = result.text || '（已完成处理）'
+      if (bot.guardrails.redactOutboundSecrets) {
+        const sanitized = sanitizeOutboundReply(replyText)
+        if (sanitized.redactedCount > 0) {
+          replyText = sanitized.text
+          this.log(
+            'warn',
+            `出站安全护栏已自动脱敏 ${sanitized.redactedCount} 处敏感信息 (${sanitized.categories.join(', ')})`,
+            { botId, connectorId: connector.id, sessionId: sessionRecordId },
+          )
+        }
+      }
       const { replyMessageId } = await this.feishuOps.reply(connector, message.messageId, replyText, turnId)
 
       const latest = this.store.getSessionById(sessionRecordId)

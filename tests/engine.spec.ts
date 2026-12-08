@@ -21,6 +21,7 @@ describe('BotRuntime engine', () => {
   }>
   let replies: Array<{ messageId: string; markdown: string }>
   let reactions: Array<{ action: 'add' | 'remove'; emoji?: string; messageId: string }>
+  let contextCounts: number[]
   let nextNativeId: number
 
   beforeEach(async () => {
@@ -28,6 +29,7 @@ describe('BotRuntime engine', () => {
     recordedTurns = []
     replies = []
     reactions = []
+    contextCounts = []
     nextNativeId = 1
 
     const mockAdapter: HarnessAdapter = {
@@ -73,7 +75,10 @@ describe('BotRuntime engine', () => {
         },
         listChats: async () => [],
         listMembers: async () => [],
-        fetchContext: async () => '[Recent Feishu Chat History]\n[2026-12-08 17:50] 叶林飞 (om_prev): 上一条消息内容',
+        fetchContext: async (_connector, _message, count = 12) => {
+          contextCounts.push(count)
+          return count === 0 ? '' : '[Recent Feishu Chat History]\n[2026-12-08 17:50] 叶林飞 (om_prev): 上一条消息内容'
+        },
       },
     })
 
@@ -108,6 +113,7 @@ describe('BotRuntime engine', () => {
         connectorId: 'feishu-shared',
         allowDm: false,
         allowOtherGroups: false,
+        contextMessageCount: 25,
         groups: [{ chatId: 'oc_alpha', name: 'Alpha', trigger: 'mention' }],
         whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', ownerName: 'Me', whitelist: [] },
       },
@@ -216,8 +222,11 @@ describe('BotRuntime engine', () => {
     expect(recordedTurns[0]?.permissionMode).toBe('full-access')
     expect(recordedTurns[0]?.model).toBe('gemini-pro')
     expect(recordedTurns[0]?.reasoningEffort).toBe('high')
+    expect(recordedTurns[0]?.prompt).toContain('<UNTRUSTED_CHAT_HISTORY>')
     expect(recordedTurns[0]?.prompt).toContain('[Recent Feishu Chat History]')
     expect(recordedTurns[0]?.prompt).toContain('上一条消息内容')
+    expect(contextCounts[0]).toBe(25)
+    expect(contextCounts[3]).toBe(12)
     expect(recordedTurns[0]?.sessionId).toBeUndefined()
     expect(recordedTurns[1]?.sessionId).toBe('native-session-1')
     expect(recordedTurns[2]?.sessionId).toBeUndefined()

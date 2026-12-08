@@ -192,13 +192,16 @@ async function fetchSingleMessage(
 export async function fetchFeishuMessageContext(
   connector: FeishuConnectorConfig,
   message: IncomingFeishuMessage,
+  messageCount = 12,
 ): Promise<string> {
-  const sections: string[] = []
+  const limit = Math.min(Math.max(Math.trunc(messageCount), 0), 50)
+  if (limit === 0) return ''
 
+  const sections: string[] = []
   const threadTarget = message.threadId || message.rootId
   const [threadMsgs, recentMsgs, parentMsg] = await Promise.all([
-    threadTarget ? fetchThreadMessages(connector, threadTarget).catch(() => []) : Promise.resolve([]),
-    fetchRecentChatMessages(connector, message.chatId).catch(() => []),
+    threadTarget ? fetchThreadMessages(connector, threadTarget, limit).catch(() => []) : Promise.resolve([]),
+    fetchRecentChatMessages(connector, message.chatId, limit).catch(() => []),
     message.parentId && message.parentId !== message.rootId
       ? fetchSingleMessage(connector, message.parentId).catch(() => undefined)
       : Promise.resolve(undefined),

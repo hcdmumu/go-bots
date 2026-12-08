@@ -137,6 +137,7 @@ export function BotSettingsView({
           ...(draft.harness.reasoningEffort?.trim() ? { reasoningEffort: draft.harness.reasoningEffort.trim() } : {}),
         },
         permissionMode: draft.permissionMode,
+        guardrails: draft.guardrails,
         boundProject: draft.boundProject?.trim() ? draft.boundProject.trim() : null,
         sessionPolicy: syncedSessionPolicy,
         feishu: draft.feishu,
@@ -488,6 +489,78 @@ export function BotSettingsView({
                 aria-label="Toggle Active"
                 className={`toggle ${draft.active ? 'on' : ''}`}
                 onClick={toggleActiveImmediately}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Safety Guardrails */}
+        <div>
+          <div className="section-label">Safety Guardrails（安全护栏）</div>
+          <div className="group-card">
+            <div className="group-row">
+              <div>
+                <div className="row-title">出站敏感凭据自动脱敏</div>
+                <div className="row-desc">
+                  回复发回飞书前自动拦截并打码私钥块、API Key、GitHub/AWS Token 与 .env 密钥值（脱敏记录写入全局日志）
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${draft.guardrails.redactOutboundSecrets ? 'on' : ''}`}
+                onClick={() =>
+                  patchDraft(prev => ({
+                    ...prev,
+                    guardrails: {
+                      ...prev.guardrails,
+                      redactOutboundSecrets: !prev.guardrails.redactOutboundSecrets,
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="group-row">
+              <div>
+                <div className="row-title">群聊历史防提示词注入隔离</div>
+                <div className="row-desc">
+                  用不可信上下文边界包裹预拉取的群聊历史，防止群内其他成员的消息诱导 Bot 越权执行指令
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${draft.guardrails.isolateUntrustedHistory ? 'on' : ''}`}
+                onClick={() =>
+                  patchDraft(prev => ({
+                    ...prev,
+                    guardrails: {
+                      ...prev.guardrails,
+                      isolateUntrustedHistory: !prev.guardrails.isolateUntrustedHistory,
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="group-row">
+              <div>
+                <div className="row-title">禁止外泄敏感文件与凭据</div>
+                <div className="row-desc">
+                  系统指令级约束：禁止向飞书发送 .env / SSH 私钥 / 本地凭据文件内容，禁止将密钥写入 MEMORY.md
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${draft.guardrails.blockSensitiveFileLeak ? 'on' : ''}`}
+                onClick={() =>
+                  patchDraft(prev => ({
+                    ...prev,
+                    guardrails: {
+                      ...prev.guardrails,
+                      blockSensitiveFileLeak: !prev.guardrails.blockSensitiveFileLeak,
+                    },
+                  }))
+                }
               />
             </div>
           </div>
@@ -947,6 +1020,34 @@ export function BotSettingsView({
                   }))
                 }
               />
+            </div>
+
+            <div className="group-row">
+              <div>
+                <div className="row-title">自动附带飞书历史消息数</div>
+                <div className="row-desc">
+                  每轮对话自动预拉取最近 N 条群聊/线程消息作为上下文（范围 0–50；设为 0 则关闭自动预拉取）
+                </div>
+              </div>
+              <div className="row-right">
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  className="input mono"
+                  style={{ width: 84, textAlign: 'right' }}
+                  value={draft.feishu.contextMessageCount}
+                  onChange={e => {
+                    const num = Number(e.target.value)
+                    const clamped = Number.isFinite(num) ? Math.min(50, Math.max(0, Math.trunc(num))) : 0
+                    patchDraft(prev => ({
+                      ...prev,
+                      feishu: { ...prev.feishu, contextMessageCount: clamped },
+                    }))
+                  }}
+                />
+                <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>条</span>
+              </div>
             </div>
 
             <div className="group-row stack">

@@ -81,6 +81,7 @@ export const FeishuScopeSchema = z.object({
   connectorId: z.string().trim().min(1).optional(),
   allowDm: z.boolean().default(true),
   allowOtherGroups: z.boolean().default(false),
+  contextMessageCount: z.number().int().min(0).max(50).default(12),
   groups: z.array(FeishuChatRuleSchema).default([]),
   whoCanAsk: WhoCanAskSchema.default({
     mode: 'only_owner',
@@ -89,6 +90,13 @@ export const FeishuScopeSchema = z.object({
   }),
 })
 export type FeishuScope = z.infer<typeof FeishuScopeSchema>
+
+export const GuardrailsConfigSchema = z.object({
+  redactOutboundSecrets: z.boolean().default(true),
+  isolateUntrustedHistory: z.boolean().default(true),
+  blockSensitiveFileLeak: z.boolean().default(true),
+})
+export type GuardrailsConfig = z.infer<typeof GuardrailsConfigSchema>
 
 export const BotConfigSchema = z.object({
   id: z.string().trim().min(1),
@@ -99,6 +107,11 @@ export const BotConfigSchema = z.object({
   active: z.boolean().default(true),
   harness: HarnessConfigSchema.default({ provider: 'antigravity' }),
   permissionMode: PermissionModeSchema.default('full-access'),
+  guardrails: GuardrailsConfigSchema.default({
+    redactOutboundSecrets: true,
+    isolateUntrustedHistory: true,
+    blockSensitiveFileLeak: true,
+  }),
   boundProject: AbsolutePathSchema.optional(),
   sessionPolicy: SessionPolicySchema.default({
     mode: 'isolated',
@@ -107,6 +120,7 @@ export const BotConfigSchema = z.object({
   feishu: FeishuScopeSchema.default({
     allowDm: true,
     allowOtherGroups: false,
+    contextMessageCount: 12,
     groups: [],
     whoCanAsk: { mode: 'only_owner', ownerOpenId: '', whitelist: [] },
   }),
@@ -125,7 +139,7 @@ export const CreateBotInputSchema = z.object({
   boundProject: AbsolutePathSchema.optional(),
   soul: z.string().optional(),
 })
-export type CreateBotInput = z.infer<typeof CreateBotInputSchema>
+export type CreateBotInput = z.input<typeof CreateBotInputSchema>
 
 export const UpdateBotInputSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -134,11 +148,12 @@ export const UpdateBotInputSchema = z.object({
   active: z.boolean().optional(),
   harness: HarnessConfigSchema.optional(),
   permissionMode: PermissionModeSchema.optional(),
+  guardrails: GuardrailsConfigSchema.optional(),
   boundProject: AbsolutePathSchema.nullable().optional(),
   sessionPolicy: SessionPolicySchema.optional(),
   feishu: FeishuScopeSchema.optional(),
 })
-export type UpdateBotInput = z.infer<typeof UpdateBotInputSchema>
+export type UpdateBotInput = z.input<typeof UpdateBotInputSchema>
 
 export const FeishuConnectorConfigSchema = z.object({
   id: z.string().trim().regex(/^[a-z0-9][a-z0-9-_]{0,47}$/),

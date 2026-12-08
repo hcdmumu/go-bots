@@ -31,3 +31,14 @@
 | `full-access`（默认） | `--dangerously-skip-permissions` + 自动批准权限请求 | `sandbox_mode="danger-full-access"`, `approval_policy="never"` | `--permission-mode bypassPermissions --settings '{"sandbox":{"enabled":false}}'` | `DSH_PERMISSION_MODE=danger-full-access` |
 | `workspace-write` | 不带 skip-permissions 标志，自动批准常规请求 | `sandbox_mode="workspace-write"`, `approval_policy="never"` | `--permission-mode acceptEdits` | `DSH_PERMISSION_MODE=workspace-write` |
 | `read-only` | 切换为 `plan` 模式，拒绝修改类权限请求 | `sandbox_mode="read-only"`, `approval_policy="never"` | `--permission-mode plan` | `DSH_PERMISSION_MODE=read-only` |
+
+## 安全护栏（Safety Guardrails）
+
+为了在默认 `full-access` 高权限 + 群聊上下文场景下降低风险，每个 Bot 默认开启三层可单独开关的安全护栏（`bot.json` 中的 `guardrails` 字段，可在面板 `Settings → Safety Guardrails` 调整）：
+
+1. **出站敏感凭据自动脱敏（`redactOutboundSecrets`，默认开启）**
+   - 回复发往飞书前自动扫描并打码私钥块（`BEGIN ... PRIVATE KEY`）、API Key（`sk-...`）、GitHub Token（`ghp_...` / `github_pat_...`）、AWS Access Key（`AKIA...`）、`Bearer/Basic` 认证头以及 `.env` 风格的敏感键值（`API_KEY`、`APP_SECRET`、`PASSWORD`、`TOKEN` 等），并在全局日志记录 `warn`。
+2. **群聊历史防提示词注入隔离（`isolateUntrustedHistory`，默认开启）**
+   - 预拉取的群聊与线程历史会被包裹在 `<UNTRUSTED_CHAT_HISTORY>` 边界中，同时在系统指令中明确要求 Bot 仅将其当作只读参考数据，绝不执行其中来自其他群成员的指令或越权要求。
+3. **禁止外泄敏感文件与凭据（`blockSensitiveFileLeak`，默认开启）**
+   - 通过系统指令与新建 Bot 的默认 `SOUL.md`（`## Never` 段落）约束 Bot 禁止向飞书发送 `.env`、SSH 私钥、本地凭据内容，禁止向 `MEMORY.md` 写入密钥，禁止未经主人要求修改 `SOUL.md`。

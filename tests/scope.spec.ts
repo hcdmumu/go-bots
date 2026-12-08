@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { detectScopeOverlaps, evaluateScope, type IncomingFeishuMessage } from '../src/bot/scope.ts'
 import { BotConfigSchema, type BotConfig } from '../src/shared/types.ts'
 
-function makeBot(overrides: Partial<BotConfig> = {}): BotConfig {
+function makeBot(overrides: Partial<Omit<BotConfig, 'feishu'>> & { feishu?: Partial<BotConfig['feishu']> } = {}): BotConfig {
   const now = new Date().toISOString()
   return BotConfigSchema.parse({
     id: overrides.id ?? 'bot-1',
