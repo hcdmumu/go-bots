@@ -72,8 +72,8 @@ export function BotSettingsView({
   const [chatMembers, setChatMembers] = useState<FeishuMemberItem[]>([])
   const [loadingMembers, setLoadingMembers] = useState(false)
 
-  const [manualChatId, setManualChatId] = useState('')
-  const [manualChatName, setManualChatName] = useState('')
+  const [selectedAddGroupChatId, setSelectedAddGroupChatId] = useState('')
+  const [selectedAddGroupTrigger, setSelectedAddGroupTrigger] = useState<'mention' | 'all'>('mention')
   const [manualWhitelistId, setManualWhitelistId] = useState('')
   const [manualWhitelistName, setManualWhitelistName] = useState('')
   const [newOverrideChatId, setNewOverrideChatId] = useState('')
@@ -89,6 +89,8 @@ export function BotSettingsView({
     setNotice(null)
     setFeishuChats([])
     setChatMembers([])
+    setSelectedAddGroupChatId('')
+    setNewOverrideChatId('')
   }, [summary.config.id, summary.config.updatedAt])
 
   const discoverModels = useCallback(async (provider: HarnessProvider, notifyResult = false) => {
@@ -270,7 +272,7 @@ export function BotSettingsView({
     const name = newOverrideSessionName.trim()
     const directory = (newOverrideDirectory.trim() || draft.boundProject || summary.workspaceDir).trim()
     if (!chatId || !sessionId) {
-      pushNotice('error', '请填写飞书群 ID 和要绑定的原生 Session ID。')
+      pushNotice('error', '请先选择飞书群并填写要绑定的原生 Session ID。')
       return
     }
     patchDraft(prev => ({
@@ -294,20 +296,35 @@ export function BotSettingsView({
     setNewOverrideDirectory('')
   }
 
-  const fetchChats = async () => {
-    if (!draft.feishu.connectorId) return
-    setLoadingChats(true)
-    setNotice(null)
-    try {
-      const chats = await api.fetchConnectorChats(draft.feishu.connectorId)
-      setFeishuChats(chats)
-      if (chats[0] && !selectedMemberChatId) setSelectedMemberChatId(chats[0].chatId)
-    } catch (err) {
-      pushNotice('error', `拉取飞书群失败：${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setLoadingChats(false)
-    }
-  }
+  const fetchChats = useCallback(
+    async (connectorId: string | undefined, notifyResult = false) => {
+      if (!connectorId) {
+        setFeishuChats([])
+        return
+      }
+      setLoadingChats(true)
+      if (notifyResult) setNotice(null)
+      try {
+        const chats = await api.fetchConnectorChats(connectorId)
+        setFeishuChats(chats)
+        setSelectedMemberChatId(prev => (prev && chats.some(c => c.chatId === prev) ? prev : (chats[0]?.chatId ?? '')))
+        if (notifyResult) {
+          pushNotice('success', `已同步 ${chats.length} 个飞书群。`)
+        }
+      } catch (err) {
+        if (notifyResult) {
+          pushNotice('error', `拉取飞书群失败：${err instanceof Error ? err.message : String(err)}`)
+        }
+      } finally {
+        setLoadingChats(false)
+      }
+    },
+    [pushNotice],
+  )
+
+  useEffect(() => {
+    void fetchChats(draft.feishu.connectorId, false)
+  }, [draft.feishu.connectorId, fetchChats])
 
   const fetchMembers = async (chatId: string) => {
     if (!draft.feishu.connectorId || !chatId) return
@@ -339,7 +356,15 @@ export function BotSettingsView({
     harnesses.find(h => h.id === draft.harness.provider)?.label ?? draft.harness.provider
   const selectedConnector = connectors.find(c => c.id === draft.feishu.connectorId)
 
-  const addGroupRule = (chatId: string, name?: string) => {
+  const allSelectableGroups: Array<{ chatId: string; name: string }> = [
+    ...feishuChats.map(c => ({ chatId: c.chatId, name: c.name || c.chatId })),
+    ...draft.feishu.groups
+      .filter(g => !feishuChats.some(c => c.chatId === g.chatId))
+      .map(g => ({ chatId: g.chatId, name: g.name || g.chatId })),
+  ]
+  const availableGroupsToAdd = feishuChats.filter(c => !draft.feishu.groups.some(g => g.chatId === c.chatId))
+
+  const addGroupRule = (chatId: string, name?: string, trigger: 'mention' | 'all' = 'mention') => {
     const cleanId = chatId.trim()
     if (!cleanId) return
     if (draft.feishu.groups.some(g => g.chatId === cleanId)) return
@@ -347,7 +372,7 @@ export function BotSettingsView({
       ...prev,
       feishu: {
         ...prev.feishu,
-        groups: [...prev.feishu.groups, { chatId: cleanId, name: name?.trim() || undefined, trigger: 'mention' }],
+        groups: [...prev.feishu.groups, { chatId: cleanId, name: name?.trim() || undefined, trigger }],
       },
     }))
   }
@@ -858,7 +883,20 @@ export function BotSettingsView({
                     </div>
                   </div>
                 </div>
-                <span className="badge">{Object.keys(draft.sessionPolicy.chatOverrides).length} 个群绑定</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <span className="badge">{Object.keys(draft.sessionPolicy.chatOverrides).length} 个群绑定</span>
+                  {selectedConnector && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void fetchChats(draft.feishu.connectorId, true)}
+                      disabled={loadingChats}
+                    >
+                      <RefreshCw size={12} />
+                      {loadingChats ? '拉取中…' : '刷新群列表'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {Object.entries(draft.sessionPolicy.chatOverrides).length > 0 && (
@@ -944,48 +982,32 @@ export function BotSettingsView({
               >
                 <div className="grid-2">
                   <div className="field">
-                    <label className="field-label">飞书群（选择已配置群或手动输入群 ID）</label>
-                    {(() => {
-                      const knownGroups: Array<{ chatId: string; name: string }> = [
-                        ...draft.feishu.groups.map(g => ({ chatId: g.chatId, name: g.name || g.chatId })),
-                        ...feishuChats
-                          .filter(c => !draft.feishu.groups.some(g => g.chatId === c.chatId))
-                          .map(c => ({ chatId: c.chatId, name: c.name })),
-                      ]
-                      const matchedKnown = knownGroups.some(g => g.chatId === newOverrideChatId)
-                      return (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          {knownGroups.length > 0 && (
-                            <select
-                              className="select"
-                              value={matchedKnown ? newOverrideChatId : '__manual__'}
-                              onChange={e => {
-                                if (e.target.value === '__manual__') {
-                                  if (matchedKnown) setNewOverrideChatId('')
-                                } else {
-                                  setNewOverrideChatId(e.target.value)
-                                }
-                              }}
-                            >
-                              <option value="__manual__">手动输入群 ID…</option>
-                              {knownGroups.map(g => (
-                                <option key={g.chatId} value={g.chatId}>
-                                  {g.name === g.chatId ? g.chatId : `${g.name} (${g.chatId})`}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          {(!matchedKnown || knownGroups.length === 0) && (
-                            <input
-                              className="input mono"
-                              placeholder="oc_xxxxxxxx"
-                              value={newOverrideChatId}
-                              onChange={e => setNewOverrideChatId(e.target.value)}
-                            />
-                          )}
-                        </div>
-                      )
-                    })()}
+                    <label className="field-label">选择飞书群</label>
+                    <select
+                      className="select"
+                      value={newOverrideChatId}
+                      onChange={e => setNewOverrideChatId(e.target.value)}
+                      disabled={!selectedConnector && allSelectableGroups.length === 0}
+                    >
+                      <option value="">
+                        {!selectedConnector && allSelectableGroups.length === 0
+                          ? '请先在下方连接飞书机器人…'
+                          : loadingChats && allSelectableGroups.length === 0
+                            ? '正在拉取飞书群列表…'
+                            : allSelectableGroups.length === 0
+                              ? '暂无已加入的飞书群（请将机器人拉入群后点刷新）'
+                              : '请选择要绑定会话的飞书群…'}
+                      </option>
+                      {allSelectableGroups.map(g => {
+                        const alreadyBound = Boolean(draft.sessionPolicy.chatOverrides[g.chatId])
+                        const baseLabel = g.name === g.chatId ? g.chatId : `${g.name} (${g.chatId})`
+                        return (
+                          <option key={g.chatId} value={g.chatId}>
+                            {alreadyBound ? `${baseLabel} · 已绑定` : baseLabel}
+                          </option>
+                        )
+                      })}
+                    </select>
                   </div>
                   <div className="field">
                     <label className="field-label">{currentHarnessLabel} 原生 Session ID</label>
@@ -1264,8 +1286,13 @@ export function BotSettingsView({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>从飞书群成员快速选择：</span>
-                        <button type="button" className="btn btn-sm" onClick={fetchChats} disabled={loadingChats}>
-                          {loadingChats ? '拉取中…' : '1. 拉取群列表'}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void fetchChats(draft.feishu.connectorId, true)}
+                          disabled={loadingChats}
+                        >
+                          {loadingChats ? '拉取中…' : '1. 刷新群列表'}
                         </button>
                         {feishuChats.length > 0 && (
                           <>
@@ -1397,35 +1424,70 @@ export function BotSettingsView({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <div>
                   <div className="row-title">指定接收的飞书群</div>
-                  <div className="row-desc">配置本 Bot 负责响应哪些群聊，以及每个群是“仅 @ 触发”还是“全部消息”</div>
+                  <div className="row-desc">从已加入的飞书群中选择本 Bot 负责响应的群聊，并配置触发方式</div>
                 </div>
                 {selectedConnector && (
-                  <button type="button" className="btn btn-sm" onClick={fetchChats} disabled={loadingChats}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void fetchChats(draft.feishu.connectorId, true)}
+                    disabled={loadingChats}
+                  >
                     <RefreshCw size={12} />
-                    {loadingChats ? '拉取中…' : '从飞书拉取群'}
+                    {loadingChats ? '拉取中…' : '刷新群列表'}
                   </button>
                 )}
               </div>
 
-              {feishuChats.length > 0 && (
-                <div className="chip-list">
-                  {feishuChats.map(chat => {
-                    const added = draft.feishu.groups.some(g => g.chatId === chat.chatId)
-                    return (
-                      <button
-                        key={chat.chatId}
-                        type="button"
-                        className={`btn btn-sm ${added ? 'btn-primary' : ''}`}
-                        onClick={() => addGroupRule(chat.chatId, chat.name)}
-                        disabled={added}
-                      >
-                        {added ? '✓ ' : '+ '}
-                        {chat.name}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <select
+                  className="select"
+                  style={{ flex: 1, minWidth: 220 }}
+                  value={selectedAddGroupChatId}
+                  onChange={e => setSelectedAddGroupChatId(e.target.value)}
+                  disabled={!selectedConnector || availableGroupsToAdd.length === 0}
+                >
+                  <option value="">
+                    {!selectedConnector
+                      ? '请先在上方选择连接的飞书机器人…'
+                      : loadingChats && feishuChats.length === 0
+                        ? '正在拉取飞书群列表…'
+                        : feishuChats.length === 0
+                          ? '暂无已加入的飞书群（将机器人拉入群后点击刷新）'
+                          : availableGroupsToAdd.length === 0
+                            ? '所有已拉取的飞书群均已添加'
+                            : '选择要添加的飞书群…'}
+                  </option>
+                  {availableGroupsToAdd.map(chat => (
+                    <option key={chat.chatId} value={chat.chatId}>
+                      {chat.name === chat.chatId ? chat.chatId : `${chat.name} (${chat.chatId})`}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={selectedAddGroupTrigger}
+                  onChange={e => setSelectedAddGroupTrigger(e.target.value as 'mention' | 'all')}
+                  disabled={!selectedConnector || availableGroupsToAdd.length === 0}
+                >
+                  <option value="mention">仅 @ 触发</option>
+                  <option value="all">全部消息</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={!selectedAddGroupChatId}
+                  onClick={() => {
+                    const chosen = availableGroupsToAdd.find(c => c.chatId === selectedAddGroupChatId)
+                    if (!chosen) return
+                    addGroupRule(chosen.chatId, chosen.name, selectedAddGroupTrigger)
+                    setSelectedAddGroupChatId('')
+                  }}
+                >
+                  添加群
+                </button>
+              </div>
 
               {draft.feishu.groups.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1491,34 +1553,6 @@ export function BotSettingsView({
                   ))}
                 </div>
               )}
-
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input
-                  className="input mono"
-                  style={{ flex: 1 }}
-                  placeholder="手动添加群 ID (oc_...)"
-                  value={manualChatId}
-                  onChange={e => setManualChatId(e.target.value)}
-                />
-                <input
-                  className="input"
-                  style={{ width: 150 }}
-                  placeholder="群名称备注"
-                  value={manualChatName}
-                  onChange={e => setManualChatName(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    addGroupRule(manualChatId, manualChatName)
-                    setManualChatId('')
-                    setManualChatName('')
-                  }}
-                >
-                  添加群
-                </button>
-              </div>
             </div>
           </div>
         </div>
