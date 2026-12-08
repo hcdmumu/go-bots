@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -115,6 +116,42 @@ describe('HTTP API', () => {
     }
     expect(afterDel.total).toBe(2)
     expect(afterDel.totalPages).toBe(1)
+
+    // Test deleteNative=true removes the native session files on disk
+    const fakeAgyHome = join(root, 'fake-agy')
+    const nativeId = '11111111-2222-4333-8444-555555555555'
+    await mkdir(join(fakeAgyHome, 'conversations'), { recursive: true })
+    await mkdir(join(fakeAgyHome, 'brain', nativeId), { recursive: true })
+    const pbFile = join(fakeAgyHome, 'conversations', `${nativeId}.pb`)
+    await writeFile(pbFile, 'dummy', 'utf8')
+    await runtime.updateBot(bot.config.id, { harness: { provider: 'antigravity', home: fakeAgyHome } })
+    const nativeSess = runtime.store.createSession({
+      botId: bot.config.id,
+      source: 'feishu',
+      connectorId: 'c1',
+      chatId: 'oc_1',
+      chatName: 'Group',
+      chatType: 'group',
+      threadKey: 'oc_1:om_native',
+      rootMessageId: 'om_native',
+      title: 'Native Session',
+      originUserId: 'ou_1',
+      originUserName: 'Me',
+      harness: 'antigravity',
+      permissionMode: 'full-access',
+      directory: '/tmp',
+      nativeSessionId: nativeId,
+      bound: false,
+      status: 'completed',
+      turnCount: 1,
+      lastMessagePreview: 'msg',
+    })
+    const delNativeRes = await fetch(`${server.url}/api/sessions/${nativeSess.id}?deleteNative=true`, { method: 'DELETE' })
+    expect(delNativeRes.status).toBe(200)
+    const delNativeData = (await delNativeRes.json()) as { ok: boolean; nativeDeleted: boolean; deletedPaths: string[] }
+    expect(delNativeData.nativeDeleted).toBe(true)
+    expect(existsSync(pbFile)).toBe(false)
+    expect(existsSync(join(fakeAgyHome, 'brain', nativeId))).toBe(false)
 
     // Delete bot
     const delRes = await fetch(`${server.url}/api/bots/${bot.config.id}`, { method: 'DELETE' })

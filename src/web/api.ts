@@ -99,8 +99,13 @@ export const api = {
     request<SessionDetailView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   stopSession: (sessionId: string) =>
     request<{ stopped: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' }),
-  deleteSession: (sessionId: string) =>
-    request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  deleteSession: (sessionId: string, options?: { deleteNative?: boolean }) => {
+    const qs = options?.deleteNative ? '?deleteNative=true' : ''
+    return request<{ ok: boolean; nativeDeleted: boolean; deletedPaths: string[]; warning?: string }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}${qs}`,
+      { method: 'DELETE' },
+    )
+  },
 
   discoverModels: (input: { provider: HarnessProvider; command?: string; home?: string; modelProvider?: string }) =>
     request<HarnessModelCatalog>('/api/harnesses/models', { method: 'POST', body: JSON.stringify(input) }),

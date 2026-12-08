@@ -15,6 +15,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BotSessionRecord, SessionDetailView } from '../../shared/types.ts'
 import { api } from '../api.ts'
+import { ConfirmModal } from './ConfirmModal.tsx'
 
 interface Props {
   botId: string
@@ -55,7 +56,8 @@ export function BotChatsView({ botId, refreshTick }: Props) {
   const [detail, setDetail] = useState<SessionDetailView | null>(null)
   const [viewMode, setViewMode] = useState<'turns' | 'native'>('turns')
   const [loadingDetail, setLoadingDetail] = useState(false)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<BotSessionRecord | null>(null)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
 
   // Reset to page 1 when bot, search, or status filter changes.
@@ -109,19 +111,23 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     setDetail(updated)
   }
 
-  const handleDeleteSession = async (session: BotSessionRecord) => {
-    if (!confirm(`确定删除会话「${session.title}」的记录吗？（不会删除本机原生 Harness 会话文件）`)) return
-    setDeletingId(session.id)
-    try {
-      await api.deleteSession(session.id)
-      if (selectedId === session.id) {
-        setSelectedId(null)
-        setDetail(null)
-      }
-      await loadPage()
-    } finally {
-      setDeletingId(null)
+  const executeDeleteSession = async (session: BotSessionRecord, deleteNative: boolean) => {
+    const res = await api.deleteSession(session.id, { deleteNative })
+    setConfirmDelete(null)
+    if (selectedId === session.id) {
+      setSelectedId(null)
+      setDetail(null)
     }
+    if (deleteNative) {
+      if (res.nativeDeleted) {
+        setNotice({ kind: 'success', text: `已删除会话记录及本机原生会话文件（共 ${res.deletedPaths.length} 项）。` })
+      } else if (res.warning) {
+        setNotice({ kind: 'warn', text: `已删除会话记录，但本机文件提示：${res.warning}` })
+      }
+    } else {
+      setNotice(null)
+    }
+    await loadPage()
   }
 
   const copyCommand = async (cmd: string) => {
@@ -195,10 +201,9 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                       title="删除会话"
                       className="btn btn-ghost btn-sm"
                       style={{ padding: '2px 4px', color: 'var(--text-dim)' }}
-                      disabled={deletingId === session.id}
                       onClick={e => {
                         e.stopPropagation()
-                        void handleDeleteSession(session)
+                        setConfirmDelete(session)
                       }}
                     >
                       <Trash2 size={12} />
@@ -326,8 +331,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
-                  disabled={deletingId === detail.session.id}
-                  onClick={() => void handleDeleteSession(detail.session)}
+                  onClick={() => setConfirmDelete(detail.session)}
                 >
                   <Trash2 size={12} /> 删除
                 </button>
@@ -343,6 +347,11 @@ export function BotChatsView({ botId, refreshTick }: Props) {
             </div>
 
             <div className="split-detail-body">
+              {notice && (
+                <div className={`banner ${notice.kind}`} style={{ marginBottom: 12 }}>
+                  {notice.text}
+                </div>
+              )}
               {detail.session.lastError && (
                 <div className="banner error" style={{ marginBottom: 12 }}>
                   {detail.session.lastError}
@@ -431,6 +440,37 @@ export function BotChatsView({ botId, refreshTick }: Props) {
           </>
         )}
       </div>
+
+      {confirmDelete && (
+        <ConfirmModal
+          title="删除会话"
+          confirmText="确认删除"
+          danger
+          description={
+            <>
+              确定删除会话 <strong>「{confirmDelete.title}」</strong> 的记录吗？
+              {confirmDelete.status === 'running' && (
+                <div style={{ marginTop: 6, color: '#fcd34d', fontSize: 12.5 }}>
+                  该会话当前正在运行中，删除前会自动停止当前轮次。
+                </div>
+              )}
+            </>
+          }
+          checkbox={
+            confirmDelete.nativeSessionId
+              ? {
+                  label: '同时删除本机原生会话文件',
+                  hint: confirmDelete.bound
+                    ? `⚠️ 这是一个绑定会话（${confirmDelete.harness}: ${confirmDelete.nativeSessionId}），勾选后将永久删除本机对应会话文件且不可恢复！`
+                    : `将一并删除本机 ${confirmDelete.harness} 原生会话文件（${confirmDelete.nativeSessionId}），删除后不可恢复。`,
+                  defaultChecked: false,
+                }
+              : undefined
+          }
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={deleteNative => executeDeleteSession(confirmDelete, deleteNative)}
+        />
+      )}
     </div>
   )
 }

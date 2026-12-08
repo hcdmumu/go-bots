@@ -29,6 +29,7 @@ import type {
   UpdateBotInput,
 } from '../../shared/types.ts'
 import { api, type ConnectorWithRuntime } from '../api.ts'
+import { ConfirmModal } from './ConfirmModal.tsx'
 
 interface Props {
   summary: BotSummary
@@ -68,6 +69,7 @@ export function BotSettingsView({
   const [manualChatName, setManualChatName] = useState('')
   const [manualWhitelistId, setManualWhitelistId] = useState('')
   const [manualWhitelistName, setManualWhitelistName] = useState('')
+  const [confirmDeleteBot, setConfirmDeleteBot] = useState(false)
 
   useEffect(() => {
     setDraft(summary.config)
@@ -319,14 +321,7 @@ export function BotSettingsView({
                 <Save size={14} />
                 {saving ? '保存中…' : '保存更改'}
               </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  if (confirm(`确定删除 Bot "${draft.name}" 及其目录与历史记录吗？`)) {
-                    void onDelete(draft.id)
-                  }
-                }}
-              >
+              <button className="btn btn-danger" onClick={() => setConfirmDeleteBot(true)}>
                 <Trash2 size={14} />
               </button>
             </div>
@@ -1180,6 +1175,24 @@ export function BotSettingsView({
           </div>
         </div>
       </div>
+
+      {confirmDeleteBot && (
+        <ConfirmModal
+          title="删除 Bot"
+          confirmText="确认删除"
+          danger
+          description={
+            <>
+              确定删除 Bot <strong>「{draft.name}」</strong> 及其工作区目录和历史会话记录吗？此操作不可恢复。
+            </>
+          }
+          onCancel={() => setConfirmDeleteBot(false)}
+          onConfirm={async () => {
+            await onDelete(draft.id)
+            setConfirmDeleteBot(false)
+          }}
+        />
+      )}
     </div>
   )
 }

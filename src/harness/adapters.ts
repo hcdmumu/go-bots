@@ -11,7 +11,19 @@ import { NativeSessionIdSchema, type PermissionMode } from '../shared/types.ts'
 import { checkAntigravity, runAntigravityTurn } from './antigravity-acp.ts'
 import { runCodexQueuedTurn } from './codex-queue.ts'
 import { antigravityModels, claudeModels, codexModels, dshModels } from './native-models.ts'
-import { checkClaude, checkCodex, CodexWriterConflict, dshHistory, json, record, redactDiagnostic } from './native-sessions.ts'
+import {
+  checkClaude,
+  checkCodex,
+  CodexWriterConflict,
+  deleteAntigravityNativeSession,
+  deleteClaudeNativeSession,
+  deleteCodexNativeSession,
+  deleteDshNativeSession,
+  dshHistory,
+  json,
+  record,
+  redactDiagnostic,
+} from './native-sessions.ts'
 import { previewAntigravity, previewClaude, previewCodex } from './session-preview.ts'
 import {
   HarnessRegistry,
@@ -240,6 +252,7 @@ export function createNativeHarnesses(): HarnessRegistry {
       separateInstructions: true,
       models: antigravityModels,
       checkSession: checkAntigravity,
+      deleteSession: (profile, id) => deleteAntigravityNativeSession(profile, id),
       run: runAntigravityTurn,
       preview: previewAntigravity,
     },
@@ -255,6 +268,7 @@ export function createNativeHarnesses(): HarnessRegistry {
         separateInstructions: false,
         models: codexModels,
         checkSession: checkCodex,
+        deleteSession: deleteCodexNativeSession,
         preview: previewCodex,
       },
       {
@@ -301,6 +315,7 @@ export function createNativeHarnesses(): HarnessRegistry {
         separateInstructions: true,
         models: claudeModels,
         checkSession: checkClaude,
+        deleteSession: deleteClaudeNativeSession,
         preview: previewClaude,
       },
       {
@@ -341,6 +356,7 @@ export function createNativeHarnesses(): HarnessRegistry {
         checkSession: async (profile, id, directory) => {
           await dshHistory(profile, id, directory, false, false)
         },
+        deleteSession: deleteDshNativeSession,
         preview: dshHistory,
       },
       {

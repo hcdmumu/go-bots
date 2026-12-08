@@ -302,9 +302,15 @@ async function handleApi(
         return
       }
       if (method === 'DELETE') {
-        const deleted = runtime.deleteSession(sessionId)
-        if (!deleted) return sendError(res, 404, 'Session not found')
-        sendJson(res, 200, { ok: true })
+        const deleteNative = url.searchParams.get('deleteNative') === 'true'
+        const result = await runtime.deleteSession(sessionId, { deleteNative })
+        if (!result.deleted) return sendError(res, 404, 'Session not found')
+        sendJson(res, 200, {
+          ok: true,
+          nativeDeleted: result.nativeDeleted,
+          deletedPaths: result.deletedPaths,
+          ...(result.warning ? { warning: result.warning } : {}),
+        })
         return
       }
     }

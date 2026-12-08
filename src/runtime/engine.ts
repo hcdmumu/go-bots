@@ -317,16 +317,50 @@ export class BotRuntime extends EventEmitter {
     return this.store.listSessionsPage(botId, query)
   }
 
-  deleteSession(sessionRecordId: string): boolean {
+  async deleteSession(
+    sessionRecordId: string,
+    options?: { deleteNative?: boolean },
+  ): Promise<{ deleted: boolean; nativeDeleted: boolean; deletedPaths: string[]; warning?: string }> {
     const existing = this.store.getSessionById(sessionRecordId)
-    if (!existing) return false
+    if (!existing) return { deleted: false, nativeDeleted: false, deletedPaths: [] }
     this.stopSession(sessionRecordId)
+
+    let nativeDeleted = false
+    let deletedPaths: string[] = []
+    let warning: string | undefined
+
+    if (options?.deleteNative && existing.nativeSessionId) {
+      const bot = await this.workspaces.getBotById(existing.botId)
+      const command = bot?.config.harness.provider === existing.harness ? bot.config.harness.command : undefined
+      const home = bot?.config.harness.provider === existing.harness ? bot.config.harness.home : undefined
+      try {
+        const profile = await this.harnesses.resolveProfile(existing.harness, command, home)
+        const nativeResult = await this.harnesses.deleteSession(profile, existing.nativeSessionId, existing.directory)
+        deletedPaths = nativeResult.deletedPaths
+        nativeDeleted = deletedPaths.length > 0
+        warning = nativeResult.warning
+      } catch (error) {
+        warning = error instanceof Error ? error.message : String(error)
+        this.log('warn', `删除本机原生会话文件失败 (${existing.harness}/${existing.nativeSessionId}): ${warning}`, {
+          botId: existing.botId,
+          sessionId: existing.id,
+        })
+      }
+    }
+
     const deleted = this.store.deleteSession(sessionRecordId)
-    if (!deleted) return false
-    this.log('info', `已删除会话记录：${deleted.title}`, { botId: deleted.botId, sessionId: deleted.id })
+    if (!deleted) return { deleted: false, nativeDeleted, deletedPaths, ...(warning ? { warning } : {}) }
+
+    this.log(
+      'info',
+      nativeDeleted
+        ? `已删除会话记录及本机原生会话文件：${deleted.title} (${deletedPaths.length} 项)`
+        : `已删除会话记录：${deleted.title}`,
+      { botId: deleted.botId, sessionId: deleted.id },
+    )
     this.emitEvent({ type: 'session_updated', payload: { botId: deleted.botId, sessionId: deleted.id } })
     this.emitEvent({ type: 'bots_changed' })
-    return true
+    return { deleted: true, nativeDeleted, deletedPaths, ...(warning ? { warning } : {}) }
   }
 
   async getSessionDetail(sessionRecordId: string): Promise<SessionDetailView | undefined> {

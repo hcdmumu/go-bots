@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, ScrollText, Search, Trash2 } from 'lucide-react'
 import type { BotSummary, RuntimeLogEntry } from '../../shared/types.ts'
 import { api, type ConnectorWithRuntime } from '../api.ts'
+import { ConfirmModal } from './ConfirmModal.tsx'
 
 interface Props {
   bots: BotSummary[]
@@ -36,6 +37,7 @@ export function LogsView({ bots, connectors, logTick }: Props) {
   const [connectorId, setConnectorId] = useState('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   const botNameById = new Map(bots.map(b => [b.config.id, b.config.name]))
   const connectorNameById = new Map(connectors.map(c => [c.id, c.name]))
@@ -62,8 +64,8 @@ export function LogsView({ bots, connectors, logTick }: Props) {
   }, [load, logTick])
 
   const clearAll = async () => {
-    if (!confirm('确定清空当前所有全局日志吗？')) return
     await api.clearLogs()
+    setConfirmClear(false)
     await load()
   }
 
@@ -81,7 +83,7 @@ export function LogsView({ bots, connectors, logTick }: Props) {
           <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={13} /> 刷新
           </button>
-          <button type="button" className="btn btn-danger btn-sm" onClick={() => void clearAll()}>
+          <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmClear(true)}>
             <Trash2 size={13} /> 清空
           </button>
         </div>
@@ -200,6 +202,17 @@ export function LogsView({ bots, connectors, logTick }: Props) {
           </div>
         )}
       </div>
+
+      {confirmClear && (
+        <ConfirmModal
+          title="清空全局日志"
+          confirmText="确认清空"
+          danger
+          description="确定清空当前所有全局运行日志吗？此操作不可恢复。"
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={clearAll}
+        />
+      )}
     </div>
   )
 }

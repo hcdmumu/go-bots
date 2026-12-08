@@ -55,6 +55,11 @@ export class SessionBusyError extends Error {}
 export class NativeSessionUnavailable extends Error {}
 export class NativeSessionMissing extends NativeSessionUnavailable {}
 
+export interface NativeDeleteResult {
+  deletedPaths: string[]
+  warning?: string
+}
+
 export interface HarnessAdapter {
   id: HarnessProvider
   label: string
@@ -66,6 +71,7 @@ export interface HarnessAdapter {
   separateInstructions?: boolean
   models?(profile: ResolvedProfile, provider?: string): Promise<HarnessModelCatalog>
   checkSession?(profile: ResolvedProfile, id: string, directory: string): Promise<void>
+  deleteSession?(profile: ResolvedProfile, id: string, directory: string): Promise<NativeDeleteResult>
   run(turn: TurnRequest): Promise<string>
   preview(profile: ResolvedProfile, id: string, directory: string, busy: boolean): Promise<HistoryView>
 }
@@ -158,6 +164,15 @@ export class HarnessRegistry {
     const adapter = this.get(profile.provider)
     const validId = adapter.sessionIdSchema.parse(id)
     return adapter.preview(profile, validId, directory, this.isBusy(profile, validId))
+  }
+
+  async deleteSession(profile: ResolvedProfile, id: string, directory: string): Promise<NativeDeleteResult> {
+    const adapter = this.get(profile.provider)
+    const validId = adapter.sessionIdSchema.parse(id)
+    if (!adapter.deleteSession) {
+      return { deletedPaths: [], warning: `${adapter.label} 暂不支持删除本机原生会话文件` }
+    }
+    return adapter.deleteSession(profile, validId, directory)
   }
 
   async runTurn(request: Omit<TurnRequest, 'signal'> & { signal: AbortSignal; timeoutMs?: number }): Promise<TurnResult> {

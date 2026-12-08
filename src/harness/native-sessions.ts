@@ -1,14 +1,20 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createReadStream, existsSync } from 'node:fs'
-import { readdir, realpath } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { readdir, realpath, rm } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { executable } from '../infra/executable.ts'
 import { redactSecret } from '../infra/text.ts'
-import { NativeSessionMissing, NativeSessionUnavailable, type HistoryView, type ResolvedProfile } from './types.ts'
+import {
+  NativeSessionMissing,
+  NativeSessionUnavailable,
+  type HistoryView,
+  type NativeDeleteResult,
+  type ResolvedProfile,
+} from './types.ts'
 
 export class CodexWriterConflict extends NativeSessionUnavailable {
   constructor(readonly sessionId: string) {
@@ -279,4 +285,95 @@ export function claudeResumeCommand(profile: ResolvedProfile, id: string, direct
 export function antigravityResumeCommand(profile: ResolvedProfile, id: string, directory: string): string {
   const program = executable(profile.command)
   return `cd -- ${shellQuote(directory)} && ${shellQuote(program)} --conversation ${shellQuote(id)}`
+}
+
+export async function deleteCodexNativeSession(
+  profile: ResolvedProfile,
+  id: string,
+  directory: string,
+): Promise<NativeDeleteResult> {
+  try {
+    const path = await codexSessionPath(profile, id, directory)
+    await rm(path, { force: true })
+    return { deletedPaths: [path] }
+  } catch (error) {
+    if (error instanceof NativeSessionMissing) {
+      return { deletedPaths: [], warning: '本机 Codex 会话文件已不存在' }
+    }
+    throw error
+  }
+}
+
+export async function deleteClaudeNativeSession(
+  profile: ResolvedProfile,
+  id: string,
+  directory: string,
+): Promise<NativeDeleteResult> {
+  try {
+    const jsonlPath = await claudeTranscriptPath(profile, id, directory)
+    const deletedPaths: string[] = []
+    await rm(jsonlPath, { force: true })
+    deletedPaths.push(jsonlPath)
+    const siblingDir = join(dirname(jsonlPath), id)
+    if (existsSync(siblingDir)) {
+      await rm(siblingDir, { recursive: true, force: true })
+      deletedPaths.push(siblingDir)
+    }
+    return { deletedPaths }
+  } catch (error) {
+    if (error instanceof NativeSessionMissing) {
+      return { deletedPaths: [], warning: '本机 Claude Code 会话文件已不存在' }
+    }
+    throw error
+  }
+}
+
+export async function deleteDshNativeSession(
+  profile: ResolvedProfile,
+  id: string,
+  directory: string,
+): Promise<NativeDeleteResult> {
+  const canonical = await realpath(directory).catch(() => directory)
+  const root = join(profile.home, 'sessions', dshProject(canonical), id)
+  if (!existsSync(root)) {
+    return { deletedPaths: [], warning: '本机 DSH 会话目录已不存在' }
+  }
+  await rm(root, { recursive: true, force: true })
+  return { deletedPaths: [root] }
+}
+
+export async function deleteAntigravityNativeSession(
+  profile: ResolvedProfile,
+  id: string,
+): Promise<NativeDeleteResult> {
+  const candidates = [
+    join(profile.home, 'conversations', `${id}.pb`),
+    join(profile.home, 'conversations', `${id}.db`),
+    join(profile.home, 'brain', id),
+  ]
+  const deletedPaths: string[] = []
+  for (const target of candidates) {
+    if (!existsSync(target)) continue
+    await rm(target, { recursive: true, force: true })
+    deletedPaths.push(target)
+  }
+
+  // Best-effort cleanup of summary row so Antigravity conversation list stays clean.
+  const dbPath = join(profile.home, 'conversation_summaries.db')
+  if (existsSync(dbPath)) {
+    let db: DatabaseSync | undefined
+    try {
+      db = new DatabaseSync(dbPath)
+      db.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(id)
+    } catch {
+      // Ignore if DB is locked by Antigravity App; files themselves are already removed.
+    } finally {
+      db?.close()
+    }
+  }
+
+  if (deletedPaths.length === 0) {
+    return { deletedPaths: [], warning: '未找到对应的本机 Antigravity 会话文件' }
+  }
+  return { deletedPaths }
 }

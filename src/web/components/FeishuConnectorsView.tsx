@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { FeishuChatItem } from '../../shared/types.ts'
 import { api, type ConnectorWithRuntime, type FeishuGuideData } from '../api.ts'
+import { ConfirmModal } from './ConfirmModal.tsx'
 
 interface Props {
   connectors: ConnectorWithRuntime[]
@@ -48,6 +49,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
   const [copiedJson, setCopiedJson] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [chatsByConnector, setChatsByConnector] = useState<Record<string, FeishuChatItem[]>>({})
+  const [confirmDeleteConnector, setConfirmDeleteConnector] = useState<ConnectorWithRuntime | null>(null)
 
   const copyPermissionsJson = async () => {
     await navigator.clipboard.writeText(guide.batchImportJson)
@@ -230,12 +232,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
-                          onClick={async () => {
-                            if (confirm(`确定移除飞书机器人 "${connector.name}" 吗？`)) {
-                              await api.deleteConnector(connector.id)
-                              await onChanged()
-                            }
-                          }}
+                          onClick={() => setConfirmDeleteConnector(connector)}
                         >
                           <Trash2 size={12} />
                         </button>
@@ -442,6 +439,26 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
           )}
         </div>
       </div>
+
+      {confirmDeleteConnector && (
+        <ConfirmModal
+          title="移除飞书机器人"
+          confirmText="确认移除"
+          danger
+          description={
+            <>
+              确定移除飞书机器人 <strong>「{confirmDeleteConnector.name}」</strong>（
+              <code className="mono">{confirmDeleteConnector.appId}</code>）吗？绑定该机器人的 Bot 将自动解除连接。
+            </>
+          }
+          onCancel={() => setConfirmDeleteConnector(null)}
+          onConfirm={async () => {
+            await api.deleteConnector(confirmDeleteConnector.id)
+            setConfirmDeleteConnector(null)
+            await onChanged()
+          }}
+        />
+      )}
     </div>
   )
 }

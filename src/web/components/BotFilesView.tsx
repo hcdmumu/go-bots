@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { FileCode, FileText, Folder, Lock, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import type { BotFileEntry } from '../../shared/types.ts'
 import { api } from '../api.ts'
+import { ConfirmModal } from './ConfirmModal.tsx'
 
 interface Props {
   botId: string
@@ -21,6 +22,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [newTopic, setNewTopic] = useState('')
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState(false)
 
   const reloadList = async () => {
     const list = await api.listFiles(botId)
@@ -89,13 +91,14 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
   }
 
   const deleteCurrentFile = async () => {
-    if (!confirm(`确定删除 ${selectedPath} 吗？`)) return
     try {
       await api.deleteFile(botId, selectedPath)
+      setConfirmDeleteFile(false)
       await reloadList()
       setSelectedPath('MEMORY.md')
       onFilesChanged()
     } catch (err) {
+      setConfirmDeleteFile(false)
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
     }
   }
@@ -198,7 +201,7 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
 
           <div style={{ display: 'flex', gap: 6 }}>
             {canDelete && (
-              <button type="button" className="btn btn-danger btn-sm" onClick={deleteCurrentFile}>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmDeleteFile(true)}>
                 <Trash2 size={13} /> 删除
               </button>
             )}
@@ -224,6 +227,21 @@ export function BotFilesView({ botId, botSlug, workspaceDir, initialFile, onFile
           />
         </div>
       </div>
+
+      {confirmDeleteFile && (
+        <ConfirmModal
+          title="删除文件"
+          confirmText="确认删除"
+          danger
+          description={
+            <>
+              确定删除文件 <code className="mono">{selectedPath}</code> 吗？此操作不可恢复。
+            </>
+          }
+          onCancel={() => setConfirmDeleteFile(false)}
+          onConfirm={deleteCurrentFile}
+        />
+      )}
     </div>
   )
 }
