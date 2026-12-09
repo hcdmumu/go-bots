@@ -7,6 +7,7 @@ import { antigravityDataFlags, antigravityEnv, checkAntigravity, withAntigravity
 import { withCodexServer } from './codex-server.ts'
 import type { HistoryView, ResolvedProfile } from './types.ts'
 import {
+  antigravityFullTranscriptPath,
   antigravityResumeCommand,
   antigravitySessionInfo,
   antigravityTranscriptPath,
@@ -20,7 +21,7 @@ import {
 type Row = Record<string, unknown>
 const MAX_BYTES = 4 * 1024 * 1024
 const MAX_STEPS = 400
-const MAX_CHARS = 32 * 1024
+const MAX_CHARS = 128 * 1024
 const HISTORY_TURNS = 20
 
 const rows = (value: unknown): Row[] =>
@@ -198,9 +199,12 @@ export async function previewAntigravity(profile: ResolvedProfile, id: string, d
   const info = antigravitySessionInfo(profile.home, id)
   const running = busy || info?.status === 'CASCADE_RUN_STATUS_RUNNING'
   const resumeCommand = antigravityResumeCommand(profile, id, directory)
+  const cliHome = join(dirname(profile.home), 'antigravity-cli')
   const transcriptCandidates = [
+    antigravityFullTranscriptPath(profile.home, id),
+    antigravityFullTranscriptPath(cliHome, id),
     antigravityTranscriptPath(profile.home, id),
-    antigravityTranscriptPath(join(dirname(profile.home), 'antigravity-cli'), id),
+    antigravityTranscriptPath(cliHome, id),
   ]
 
   for (const transcriptPath of transcriptCandidates) {

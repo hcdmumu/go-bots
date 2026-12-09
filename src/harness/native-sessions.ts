@@ -378,6 +378,10 @@ export function antigravityTranscriptPath(home: string, id: string): string {
   return join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
 }
 
+export function antigravityFullTranscriptPath(home: string, id: string): string {
+  return join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl')
+}
+
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 
 export function claudeResumeCommand(profile: ResolvedProfile, id: string, directory: string): string {

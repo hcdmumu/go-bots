@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { checkAntigravity, isDesktopOnlyAntigravitySession } from '../src/harness/antigravity-acp.ts'
 import { antigravitySessionInfo, detectNativeSessionMeta } from '../src/harness/native-sessions.ts'
+import { previewAntigravity } from '../src/harness/session-preview.ts'
 import type { ResolvedProfile } from '../src/harness/types.ts'
 
 describe('Antigravity native session checks', () => {
@@ -93,5 +94,26 @@ describe('Antigravity native session checks', () => {
     expect(isDesktopOnlyAntigravitySession('desktop-only-id', root)).toBe(true)
     expect(isDesktopOnlyAntigravitySession('cli-session-id', root)).toBe(false)
     expect(isDesktopOnlyAntigravitySession('unknown-id', root)).toBe(false)
+  })
+
+  it('prefers full transcript_full.jsonl over truncated transcript.jsonl when previewing Antigravity sessions', async () => {
+    const sid = 'c3473b72-1a33-4e49-8265-a13aac26d3df'
+    const logsDir = join(root, 'antigravity-cli', 'brain', sid, '.system_generated', 'logs')
+    mkdirSync(logsDir, { recursive: true })
+    mkdirSync(join(home, 'brain', sid), { recursive: true })
+
+    writeFileSync(
+      join(logsDir, 'transcript.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', content: '<USER_REQUEST>\ntruncated <truncated 7546 bytes>\n</USER_REQUEST>' }) + '\n',
+    )
+    writeFileSync(
+      join(logsDir, 'transcript_full.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', content: '<USER_REQUEST>\n--- SOUL.md ---\nfull soul content\n</USER_REQUEST>' }) + '\n',
+    )
+
+    const view = await previewAntigravity(profile, sid, '/tmp', false)
+    expect(view.messages).toHaveLength(1)
+    expect(view.messages[0]?.text).toContain('--- SOUL.md ---')
+    expect(view.messages[0]?.text).toContain('full soul content')
   })
 })
