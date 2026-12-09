@@ -49,11 +49,35 @@ function resolveWebBundlePath(): string {
   return inLib
 }
 
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#111114"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a5b4fc"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#6366f1" stroke-opacity="0.45" stroke-width="2.5"/>
+  <line x1="32" y1="12" x2="32" y2="20" stroke="#818cf8" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="32" cy="11" r="3.5" fill="#a5b4fc"/>
+  <rect x="14" y="20" width="36" height="28" rx="9" fill="none" stroke="url(#accent)" stroke-width="3.5"/>
+  <line x1="8" y1="31" x2="14" y2="31" stroke="#818cf8" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="50" y1="31" x2="56" y2="31" stroke="#818cf8" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="25" cy="33" r="3.2" fill="#e0e7ff"/>
+  <circle cx="39" cy="33" r="3.2" fill="#e0e7ff"/>
+  <line x1="25" y1="41.5" x2="39" y2="41.5" stroke="#818cf8" stroke-width="3" stroke-linecap="round"/>
+</svg>
+`
+
 const INDEX_HTML = `<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>go-bots</title>
   </head>
   <body>
@@ -112,6 +136,15 @@ export async function startHttpServer(
 
       if (pathname.startsWith('/api/')) {
         await handleApi(runtime, method, pathname, parsedUrl, req, res)
+        return
+      }
+
+      if ((pathname === '/favicon.svg' || pathname === '/favicon.ico') && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'image/svg+xml; charset=utf-8',
+          'cache-control': 'public, max-age=86400',
+        })
+        res.end(FAVICON_SVG)
         return
       }
 
