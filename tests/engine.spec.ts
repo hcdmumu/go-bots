@@ -354,6 +354,23 @@ describe('BotRuntime engine', () => {
       createTime: new Date().toISOString(),
     })
 
+    // 1b. Thread follow-up inside the bound group WITHOUT @mention must also be accepted and routed to the bound session
+    await runtime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_p1_followup',
+      rootId: 'om_p1',
+      threadId: 'omt_p1_thread',
+      chatId: 'oc_special_group',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: '昨天的呢？',
+      mentionedBot: false,
+      createTime: new Date().toISOString(),
+    })
+
     // 2. Normal group falls through to bot default binding (priority 2)
     await runtime.handleIncomingFeishuMessage({
       connectorId: 'feishu-shared',
@@ -397,12 +414,14 @@ describe('BotRuntime engine', () => {
       createTime: new Date().toISOString(),
     })
 
-    expect(recordedTurns).toHaveLength(3)
+    expect(recordedTurns).toHaveLength(4)
     expect(recordedTurns[0]?.sessionId).toBe('group-override-session')
     expect(recordedTurns[0]?.directory).toBe('/var')
-    expect(recordedTurns[1]?.sessionId).toBe('bot-default-session')
-    expect(recordedTurns[1]?.directory).toBe('/tmp')
-    expect(recordedTurns[2]?.sessionId).toBeUndefined()
+    expect(recordedTurns[1]?.sessionId).toBe('group-override-session')
+    expect(recordedTurns[1]?.directory).toBe('/var')
+    expect(recordedTurns[2]?.sessionId).toBe('bot-default-session')
+    expect(recordedTurns[2]?.directory).toBe('/tmp')
+    expect(recordedTurns[3]?.sessionId).toBeUndefined()
     const sessions = runtime.listBotSessions(bot.config.id)
     expect(sessions.some(s => s.title === '群绑定 · Special (专项排障会话)')).toBe(true)
     expect(sessions.some(s => s.title === 'Bot 绑定 · Bot 主研发会话')).toBe(true)

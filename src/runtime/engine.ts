@@ -552,10 +552,13 @@ export class BotRuntime extends EventEmitter {
     const matchedBots: Array<{ bot: BotConfig; existingSession?: BotSessionRecord }> = []
 
     const threadKey = feishuThreadKey(message.chatId, message.rootId, message.messageId)
+    const incomingThreadRefs = [message.threadId, message.rootId, message.parentId]
     const rejections: string[] = []
     for (const bot of bots) {
       if (bot.feishu.connectorId !== message.connectorId) continue
-      const existingSession = this.store.getSessionByThread(bot.id, threadKey)
+      const existingSession =
+        this.store.getSessionByThread(bot.id, threadKey) ??
+        this.store.findSessionByThreadRefs(bot.id, message.chatId, incomingThreadRefs)
       const decision = evaluateScope(bot, message, Boolean(existingSession), connector.defaultOwnerOpenId)
       if (decision.accepted) {
         matchedBots.push({ bot, existingSession })
@@ -597,9 +600,9 @@ export class BotRuntime extends EventEmitter {
     const chatName = this.resolveChatName(bot, connector.id, message.chatId, message.chatType)
     const senderName = this.resolveUserName(bot, connector, message.senderOpenId, message.senderName)
 
-    let sessionRecord = existingSession
-    if (!sessionRecord && boundTarget) {
-      // Bound session: share one BotSessionRecord per bound native session ID so all turns appear together in Chats.
+    let sessionRecord: BotSessionRecord | undefined
+    if (boundTarget) {
+      // Bound session: always honor the currently configured group/bot binding so all turns share one record.
       const enrichedTarget = await this.enrichBoundTarget(boundTarget)
       const effectiveDir = enrichedTarget.directory ?? bot.boundProject ?? botDir
       const boundThreadKey = `bound:${enrichedTarget.harness}:${enrichedTarget.sessionId}`
@@ -641,6 +644,8 @@ export class BotRuntime extends EventEmitter {
           lastMessagePreview: truncatePreview(message.text),
         })
       }
+    } else if (existingSession && !existingSession.bound) {
+      sessionRecord = existingSession
     }
 
     if (!sessionRecord) {
@@ -667,6 +672,15 @@ export class BotRuntime extends EventEmitter {
         lastMessagePreview: truncatePreview(message.text),
       })
     }
+
+    // Remember all Feishu thread references for this message so follow-ups inside the Thread
+    // (even without @mention, and even on group/bot-bound sessions) are recognized automatically.
+    this.store.recordThreadRefs(bot.id, message.chatId, sessionRecord.id, [
+      message.messageId,
+      message.rootId,
+      message.parentId,
+      message.threadId,
+    ])
 
     const turn = this.store.createTurn({
       sessionRecordId: sessionRecord.id,
@@ -829,7 +843,8 @@ export class BotRuntime extends EventEmitter {
           )
         }
       }
-      const { replyMessageId } = await this.feishuOps.reply(connector, message.messageId, replyText, turnId)
+      const { replyMessageId, replyThreadId } = await this.feishuOps.reply(connector, message.messageId, replyText, turnId)
+      this.store.recordThreadRefs(botId, message.chatId, sessionRecordId, [replyMessageId, replyThreadId])
 
       const latest = this.store.getSessionById(sessionRecordId)
       this.store.updateSession(sessionRecordId, {

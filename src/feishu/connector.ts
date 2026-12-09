@@ -263,7 +263,7 @@ export async function replyFeishuMessage(
   messageId: string,
   markdown: string,
   idempotencyKey: string,
-): Promise<{ replyMessageId?: string }> {
+): Promise<{ replyMessageId?: string; replyThreadId?: string }> {
   const text = normalizeFeishuReply(markdown)
   const raw = await runLarkCli(connector.cli, [
     'im',
@@ -283,7 +283,11 @@ export async function replyFeishuMessage(
   const parsed = extractJson(raw) as Record<string, unknown> | undefined
   const data = (parsed?.data as Record<string, unknown> | undefined) ?? parsed
   const replyMessageId = typeof data?.message_id === 'string' ? data.message_id : undefined
-  return { ...(replyMessageId ? { replyMessageId } : {}) }
+  const replyThreadId = typeof data?.thread_id === 'string' ? data.thread_id : undefined
+  return {
+    ...(replyMessageId ? { replyMessageId } : {}),
+    ...(replyThreadId ? { replyThreadId } : {}),
+  }
 }
 
 export async function addFeishuReaction(

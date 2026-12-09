@@ -81,6 +81,18 @@ export class BotStore {
         PRIMARY KEY (bot_id, feishu_message_id)
       );
 
+      CREATE TABLE IF NOT EXISTS bot_threads (
+        bot_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        ref_id TEXT NOT NULL,
+        session_record_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (bot_id, chat_id, ref_id),
+        FOREIGN KEY (session_record_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bot_threads_session ON bot_threads(session_record_id);
+
       CREATE TABLE IF NOT EXISTS logs (
         id TEXT PRIMARY KEY,
         at TEXT NOT NULL,
@@ -323,9 +335,56 @@ export class BotStore {
   }
 
   deleteBotData(botId: string): void {
+    this.db.prepare('DELETE FROM bot_threads WHERE bot_id = ?').run(botId)
     this.db.prepare('DELETE FROM sessions WHERE bot_id = ?').run(botId)
     this.db.prepare('DELETE FROM seen_messages WHERE bot_id = ?').run(botId)
     this.db.prepare('DELETE FROM logs WHERE bot_id = ?').run(botId)
+  }
+
+  recordThreadRefs(botId: string, chatId: string, sessionRecordId: string, refs: Array<string | undefined>): void {
+    const unique = [...new Set(refs.map(r => r?.trim()).filter((r): r is string => Boolean(r)))]
+    if (unique.length === 0) return
+    const now = new Date().toISOString()
+    const stmt = this.db.prepare(`
+      INSERT INTO bot_threads (bot_id, chat_id, ref_id, session_record_id, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(bot_id, chat_id, ref_id) DO UPDATE SET
+        session_record_id = excluded.session_record_id,
+        updated_at = excluded.updated_at
+    `)
+    for (const refId of unique) {
+      stmt.run(botId, chatId, refId, sessionRecordId, now)
+    }
+  }
+
+  findSessionByThreadRefs(botId: string, chatId: string, refs: Array<string | undefined>): BotSessionRecord | undefined {
+    const unique = [...new Set(refs.map(r => r?.trim()).filter((r): r is string => Boolean(r)))]
+    if (unique.length === 0) return undefined
+    const placeholders = unique.map(() => '?').join(', ')
+    const direct = this.db
+      .prepare(
+        `SELECT s.* FROM bot_threads bt
+         JOIN sessions s ON s.id = bt.session_record_id
+         WHERE bt.bot_id = ? AND bt.chat_id = ? AND bt.ref_id IN (${placeholders})
+         ORDER BY bt.updated_at DESC
+         LIMIT 1`,
+      )
+      .get(botId, chatId, ...unique) as Record<string, unknown> | undefined
+    if (direct) return this.mapSession(direct)
+
+    // Backwards-compatible fallback for threads created before bot_threads existed:
+    // match against previously handled user message IDs or bot reply message IDs in this bot's turns.
+    const fromTurns = this.db
+      .prepare(
+        `SELECT s.* FROM turns t
+         JOIN sessions s ON s.id = t.session_record_id
+         WHERE t.bot_id = ? AND s.chat_id = ?
+           AND (t.feishu_message_id IN (${placeholders}) OR t.reply_message_id IN (${placeholders}))
+         ORDER BY t.started_at DESC
+         LIMIT 1`,
+      )
+      .get(botId, chatId, ...unique, ...unique) as Record<string, unknown> | undefined
+    return fromTurns ? this.mapSession(fromTurns) : undefined
   }
 
   createTurn(input: Omit<SessionTurnRecord, 'id' | 'startedAt'>): SessionTurnRecord {
