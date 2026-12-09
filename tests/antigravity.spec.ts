@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkAntigravity, isDesktopOnlyAntigravitySession } from '../src/harness/antigravity-acp.ts'
+import { AssistantSegmentCollector, checkAntigravity, isDesktopOnlyAntigravitySession } from '../src/harness/antigravity-acp.ts'
 import { antigravitySessionInfo, detectNativeSessionMeta } from '../src/harness/native-sessions.ts'
 import { previewAntigravity } from '../src/harness/session-preview.ts'
 import type { ResolvedProfile } from '../src/harness/types.ts'
@@ -115,5 +115,28 @@ describe('Antigravity native session checks', () => {
     expect(view.messages).toHaveLength(1)
     expect(view.messages[0]?.text).toContain('--- SOUL.md ---')
     expect(view.messages[0]?.text).toContain('full soul content')
+  })
+
+  it('keeps only the final non-empty assistant segment and survives trailing silent tool calls', () => {
+    // Standard multi-step turn: progress narration -> tool call -> second update -> tool call -> final conclusion
+    const multi = new AssistantSegmentCollector()
+    multi.append('我先查阅 OpenObserve ')
+    multi.append('查询技能文档。')
+    multi.boundary() // tool_call
+    multi.append('查到表名了，正在统计。')
+    multi.boundary() // tool_call
+    multi.append('最终统计结论：')
+    multi.append('今日调用量 78 次。')
+    expect(multi.segmentCount()).toBe(3)
+    expect(multi.finalText()).toBe('最终统计结论：今日调用量 78 次。')
+
+    // Edge case: model outputs full answer, then invokes a silent cleanup/memory tool with no trailing text
+    const trailingTool = new AssistantSegmentCollector()
+    trailingTool.append('完整结论在这里。')
+    trailingTool.boundary() // trailing tool_call
+    trailingTool.append('   \n  ')
+    trailingTool.boundary()
+    expect(trailingTool.segmentCount()).toBe(1)
+    expect(trailingTool.finalText()).toBe('完整结论在这里。')
   })
 })

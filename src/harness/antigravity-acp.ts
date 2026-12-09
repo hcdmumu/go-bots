@@ -574,6 +574,34 @@ async function applySessionConfig(
   }
 }
 
+export class AssistantSegmentCollector {
+  private readonly segments: string[] = []
+  private current: string[] = []
+
+  append(text: string): void {
+    if (!text) return
+    this.current.push(text)
+  }
+
+  /** Marks a boundary between assistant messages (e.g. tool call or new thought step). */
+  boundary(): void {
+    const flushed = this.current.join('').trim()
+    this.current = []
+    if (flushed) this.segments.push(flushed)
+  }
+
+  /** Returns the last non-empty assistant message segment so intermediate progress narration is excluded. */
+  finalText(): string {
+    this.boundary()
+    return this.segments.at(-1) ?? ''
+  }
+
+  segmentCount(): number {
+    const hasCurrent = this.current.join('').trim().length > 0
+    return this.segments.length + (hasCurrent ? 1 : 0)
+  }
+}
+
 async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
   const program = executable(turn.profile.command)
   const env = antigravityEnv(turn.profile.home)
@@ -642,7 +670,8 @@ async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
   let resultStatus: string | undefined
   let resultText: string | undefined
   let resultError: string | undefined
-  const deltas: string[] = []
+  const collector = new AssistantSegmentCollector()
+  let lastResponseStepIndex: number | undefined
 
   const consume = async () => {
     for await (const line of lines) {
@@ -658,8 +687,16 @@ async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
       }
       if (row.event === 'step_update') {
         const update = record(row.step_update)
+        const stepIdx = typeof update?.step_index === 'number' ? update.step_index : undefined
         if (update?.step_type === 'agent_response' && typeof update.text_delta === 'string') {
-          deltas.push(update.text_delta)
+          if (lastResponseStepIndex !== undefined && stepIdx !== undefined && stepIdx !== lastResponseStepIndex) {
+            collector.boundary()
+          }
+          lastResponseStepIndex = stepIdx
+          collector.append(update.text_delta)
+        } else if (typeof update?.step_type === 'string' && update.step_type !== 'agent_response') {
+          collector.boundary()
+          lastResponseStepIndex = undefined
         }
       } else if (row.event === 'result') {
         const res = record(row.result)
@@ -687,7 +724,11 @@ async function runAntigravityCliPrint(turn: TurnRequest): Promise<string> {
       }
       throw new Error(`Antigravity execution failed${detail ? `: ${detail}` : ''}`)
     }
-    return (resultText ?? deltas.join('')).trim()
+    const finalSegment = collector.finalText()
+    if (finalSegment && collector.segmentCount() > 1) {
+      return finalSegment
+    }
+    return (resultText ?? finalSegment).trim()
   } finally {
     lines.close()
     turn.signal.removeEventListener('abort', stop)
@@ -745,7 +786,7 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
   ]
   const poolKey = JSON.stringify(['acp', program, turn.directory, ...args])
   let sessionId: string | undefined
-  const chunks: string[] = []
+  const collector = new AssistantSegmentCollector()
 
   try {
     return await withAntigravityAcp(
@@ -780,7 +821,7 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
           if (stopReason && stopReason !== 'end_turn' && stopReason !== 'max_tokens') {
             throw new Error(`Antigravity turn stopped with reason: ${stopReason}`)
           }
-          return chunks.join('').trim()
+          return collector.finalText()
         } finally {
           if (!turn.signal.aborted) {
             await Promise.race([
@@ -798,9 +839,12 @@ export async function runAntigravityTurn(turn: TurnRequest): Promise<string> {
           const params = record(event.params)
           if (!sessionId || (typeof params?.sessionId === 'string' && params.sessionId !== sessionId)) return
           const update = record(params?.update)
-          if (update?.sessionUpdate === 'agent_message_chunk') {
-            const content = record(update.content)
-            if (content?.type === 'text' && typeof content.text === 'string') chunks.push(content.text)
+          const kind = update?.sessionUpdate
+          if (kind === 'agent_message_chunk') {
+            const content = record(update?.content)
+            if (content?.type === 'text' && typeof content.text === 'string') collector.append(content.text)
+          } else if (kind === 'tool_call' || kind === 'tool_call_update' || kind === 'agent_thought_chunk') {
+            collector.boundary()
           }
         },
       },
