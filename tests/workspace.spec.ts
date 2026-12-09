@@ -43,7 +43,9 @@ describe('BotWorkspaceManager', () => {
 
     const agentsMd = await manager.readBotFile(a.config.id, 'AGENTS.md')
     expect(agentsMd.content).toContain(join(paths.docsDir, 'README.md'))
-    expect(agentsMd.content).toContain('full-access')
+    expect(agentsMd.content).toContain('SOUL.md')
+    expect(agentsMd.content).not.toContain('Permission preset')
+    expect(agentsMd.content).not.toContain('Session mode')
   })
 
   it('allows editing SOUL/MEMORY/memory topics while protecting managed files', async () => {

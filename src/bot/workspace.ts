@@ -18,35 +18,18 @@ import {
 const MANAGED_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'bot.json'])
 
 export function renderAgentsMd(bot: BotConfig, botDir: string, docsDir: string): string {
-  const projectLine = bot.boundProject
-    ? `- Bound project directory: \`${bot.boundProject}\` (your active working directory).`
-    : `- Standalone workspace: \`${botDir}\` (this folder is both your home and working directory).`
-
-  const groupOverrideCount = Object.keys(bot.sessionPolicy.chatOverrides).length
-  const sessionLine =
-    bot.sessionPolicy.mode === 'bound' && bot.sessionPolicy.boundSession
-      ? `- Session mode: **bound** to native \`${bot.sessionPolicy.boundSession.harness}\` session \`${bot.sessionPolicy.boundSession.sessionId}\`${groupOverrideCount > 0 ? ` (with ${groupOverrideCount} group-specific session override(s) taking higher priority)` : ''}.`
-      : `- Session mode: **isolated** (each new Feishu thread starts an independent session; follow-ups in the same thread continue that session)${groupOverrideCount > 0 ? `, plus ${groupOverrideCount} group-specific bound session override(s)` : ''}.`
+  const workDir = bot.boundProject || botDir
 
   return `# ${bot.name}
 
 You are **${bot.name}** (\`${bot.slug}\`), a local bot managed by **go-bots**. Your home folder is \`${botDir}\`.
 
-## Workspace Files
-- \`SOUL.md\` defines your role, personality, working style, and boundaries. Only change it when your owner asks.
+- \`SOUL.md\` says who you are and how you work. Only change it when your owner asks.
 - \`MEMORY.md\` is your long-term memory index (one concise dated line per fact; never store secrets). Put longer notes in \`memory/<topic>.md\`.
-- \`bot.json\` stores your runtime settings (harness, model, reasoning effort, permissions, Feishu scope, session policy).
+- Working directory: \`${workDir}\`
+- Self-documentation: \`${join(docsDir, 'README.md')}\`
 
-## Current Runtime
-- Harness: \`${bot.harness.provider}\`${bot.harness.model ? ` (model: \`${bot.harness.model}\`${bot.harness.reasoningEffort ? `, effort: \`${bot.harness.reasoningEffort}\`` : ''})` : ''}
-- Permission preset: \`${bot.permissionMode}\`
-${projectLine}
-${sessionLine}
-
-## Self-Documentation
-- To understand how \`go-bots\` works (your capabilities, workspace conventions, Feishu connector rules, permissions, and session lifecycle), read \`${join(docsDir, 'README.md')}\` and the markdown files inside \`${docsDir}\`.
-
-> go-bots automatically manages \`AGENTS.md\`, \`CLAUDE.md\`, and \`bot.json\`; direct edits to \`AGENTS.md\` or \`CLAUDE.md\` will be overwritten when settings sync.
+go-bots writes this file, \`CLAUDE.md\`, and \`bot.json\`; edits to them are replaced.
 `
 }
 
