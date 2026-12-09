@@ -961,7 +961,6 @@ export function BotSettingsView({
                                 <ChevronRight size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
                               )}
                               <strong>{groupName || chatId}</strong>
-                              <span className="badge accent">群绑定优先</span>
                               {target.name ? (
                                 <span className="badge">{target.name}</span>
                               ) : (
