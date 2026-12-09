@@ -5,6 +5,7 @@ import {
   AtSign,
   Bot,
   Brain,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -16,8 +17,10 @@ import {
   MessageSquare,
   MessagesSquare,
   Plug,
+  Plus,
   RefreshCw,
   Save,
+  Search,
   Shield,
   ShieldAlert,
   Smile,
@@ -79,6 +82,7 @@ export function BotSettingsView({
   const [selectedMemberChatId, setSelectedMemberChatId] = useState('')
   const [chatMembers, setChatMembers] = useState<FeishuMemberItem[]>([])
   const [loadingMembers, setLoadingMembers] = useState(false)
+  const [memberSearch, setMemberSearch] = useState('')
 
   const [selectedAddGroupChatId, setSelectedAddGroupChatId] = useState('')
   const [selectedAddGroupTrigger, setSelectedAddGroupTrigger] = useState<'mention' | 'all'>('mention')
@@ -353,13 +357,38 @@ export function BotSettingsView({
     void fetchChats(draft.feishu.connectorId, false)
   }, [draft.feishu.connectorId, fetchChats])
 
-  const fetchMembers = async (chatId: string) => {
-    if (!draft.feishu.connectorId || !chatId) return
+  useEffect(() => {
+    if (draft.feishu.whoCanAsk.mode !== 'whitelist' || !draft.feishu.connectorId || !selectedMemberChatId) {
+      setChatMembers([])
+      return
+    }
+    let cancelled = false
     setLoadingMembers(true)
-    setNotice(null)
+    api
+      .fetchConnectorMembers(draft.feishu.connectorId, selectedMemberChatId)
+      .then(members => {
+        if (!cancelled) setChatMembers(members)
+      })
+      .catch(() => {
+        if (!cancelled) setChatMembers([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMembers(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [draft.feishu.whoCanAsk.mode, draft.feishu.connectorId, selectedMemberChatId])
+
+  const refreshMembersAndChats = async () => {
+    if (!draft.feishu.connectorId) return
+    await fetchChats(draft.feishu.connectorId, false)
+    if (!selectedMemberChatId) return
+    setLoadingMembers(true)
     try {
-      const members = await api.fetchConnectorMembers(draft.feishu.connectorId, chatId)
+      const members = await api.fetchConnectorMembers(draft.feishu.connectorId, selectedMemberChatId)
       setChatMembers(members)
+      pushNotice('success', `已刷新群列表与 ${members.length} 位群成员。`)
     } catch (err) {
       pushNotice('error', `拉取群成员失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -404,21 +433,46 @@ export function BotSettingsView({
     }))
   }
 
-  const addWhitelistUser = (openId: string, name?: string) => {
+  const toggleWhitelistUser = (openId: string, name?: string) => {
     const cleanId = openId.trim()
     if (!cleanId) return
-    if (draft.feishu.whoCanAsk.whitelist.some(u => u.openId === cleanId)) return
-    patchDraft(prev => ({
-      ...prev,
-      feishu: {
-        ...prev.feishu,
-        whoCanAsk: {
-          ...prev.feishu.whoCanAsk,
-          mode: prev.feishu.whoCanAsk.mode === 'only_owner' ? 'whitelist' : prev.feishu.whoCanAsk.mode,
-          whitelist: [...prev.feishu.whoCanAsk.whitelist, { openId: cleanId, name: name?.trim() || undefined }],
+    patchDraft(prev => {
+      const exists = prev.feishu.whoCanAsk.whitelist.some(u => u.openId === cleanId)
+      return {
+        ...prev,
+        feishu: {
+          ...prev.feishu,
+          whoCanAsk: {
+            ...prev.feishu.whoCanAsk,
+            mode: prev.feishu.whoCanAsk.mode === 'only_owner' ? 'whitelist' : prev.feishu.whoCanAsk.mode,
+            whitelist: exists
+              ? prev.feishu.whoCanAsk.whitelist.filter(u => u.openId !== cleanId)
+              : [...prev.feishu.whoCanAsk.whitelist, { openId: cleanId, name: name?.trim() || undefined }],
+          },
         },
-      },
-    }))
+      }
+    })
+  }
+
+  const addAllWhitelistUsers = (members: FeishuMemberItem[]) => {
+    if (members.length === 0) return
+    patchDraft(prev => {
+      const existingIds = new Set(prev.feishu.whoCanAsk.whitelist.map(u => u.openId))
+      const additions = members
+        .filter(m => m.openId && !existingIds.has(m.openId))
+        .map(m => ({ openId: m.openId, name: m.name?.trim() || undefined }))
+      if (additions.length === 0) return prev
+      return {
+        ...prev,
+        feishu: {
+          ...prev.feishu,
+          whoCanAsk: {
+            ...prev.feishu.whoCanAsk,
+            whitelist: [...prev.feishu.whoCanAsk.whitelist, ...additions],
+          },
+        },
+      }
+    })
   }
 
   return (
@@ -1228,116 +1282,157 @@ export function BotSettingsView({
                 </div>
               )}
 
-              {draft.feishu.whoCanAsk.mode === 'whitelist' && (
-                <div className="row-body">
-                  <div className="field">
-                    <label className="field-label">白名单用户</label>
-                    <div className="chip-list">
-                      {draft.feishu.whoCanAsk.whitelist.length === 0 && (
-                        <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>暂无白名单用户</span>
-                      )}
-                      {draft.feishu.whoCanAsk.whitelist.map(user => (
-                        <span key={user.openId} className="chip">
-                          <span>{user.name ? `${user.name} (${user.openId})` : user.openId}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchDraft(prev => ({
-                                ...prev,
-                                feishu: {
-                                  ...prev.feishu,
-                                  whoCanAsk: {
-                                    ...prev.feishu.whoCanAsk,
-                                    whitelist: prev.feishu.whoCanAsk.whitelist.filter(u => u.openId !== user.openId),
-                                  },
-                                },
-                              }))
-                            }
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+              {draft.feishu.whoCanAsk.mode === 'whitelist' && (() => {
+                const ownerId = selectedConnector?.defaultOwnerOpenId
+                const selectableMembers = chatMembers.filter(m => !ownerId || m.openId !== ownerId)
+                const keyword = memberSearch.trim().toLowerCase()
+                const filteredMembers = keyword
+                  ? selectableMembers.filter(m => m.name.toLowerCase().includes(keyword))
+                  : selectableMembers
+                const whitelistSet = new Set(draft.feishu.whoCanAsk.whitelist.map(u => u.openId))
+                const unaddedFiltered = filteredMembers.filter(m => !whitelistSet.has(m.openId))
 
-                  {selectedConnector && (
-                    <div
-                      style={{
-                        background: '#141416',
-                        border: '1px solid var(--border)',
-                        borderRadius: 8,
-                        padding: 10,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>从飞书群成员快速添加白名单：</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => void fetchChats(draft.feishu.connectorId, true)}
-                          disabled={loadingChats}
-                        >
-                          {loadingChats ? '拉取中…' : '1. 刷新群列表'}
-                        </button>
-                        {feishuChats.length > 0 && (
-                          <>
-                            <select
-                              className="select"
-                              style={{ width: 'auto' }}
-                              value={selectedMemberChatId}
-                              onChange={e => setSelectedMemberChatId(e.target.value)}
+                return (
+                  <div className="row-body">
+                    <div className="field">
+                      <label className="field-label">
+                        白名单用户
+                        {draft.feishu.whoCanAsk.whitelist.length > 0 && `（${draft.feishu.whoCanAsk.whitelist.length} 人）`}
+                      </label>
+                      <div className="chip-list">
+                        {draft.feishu.whoCanAsk.whitelist.length === 0 && (
+                          <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>暂无白名单用户，可在下方选择群成员点击添加</span>
+                        )}
+                        {draft.feishu.whoCanAsk.whitelist.map(user => (
+                          <span key={user.openId} className="chip" title={user.openId}>
+                            <span>{user.name || user.openId}</span>
+                            <button
+                              type="button"
+                              title="移出白名单"
+                              onClick={() => toggleWhitelistUser(user.openId, user.name)}
                             >
-                              {feishuChats.map(c => (
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {selectedConnector && (
+                      <div
+                        style={{
+                          background: '#141416',
+                          border: '1px solid var(--border)',
+                          borderRadius: 8,
+                          padding: 10,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                            从群成员添加
+                          </span>
+                          <select
+                            className="select"
+                            style={{ width: 'auto', minWidth: 180, maxWidth: 280 }}
+                            value={selectedMemberChatId}
+                            disabled={loadingChats || feishuChats.length === 0}
+                            onChange={e => {
+                              setSelectedMemberChatId(e.target.value)
+                              setMemberSearch('')
+                            }}
+                          >
+                            {feishuChats.length === 0 ? (
+                              <option value="">{loadingChats ? '正在加载群列表…' : '暂无可选飞书群'}</option>
+                            ) : (
+                              feishuChats.map(c => (
                                 <option key={c.chatId} value={c.chatId}>
                                   {c.name}
                                 </option>
-                              ))}
-                            </select>
+                              ))
+                            )}
+                          </select>
+                          <div style={{ position: 'relative', flex: '1 1 140px', maxWidth: 200 }}>
+                            <Search
+                              size={12}
+                              style={{
+                                position: 'absolute',
+                                left: 9,
+                                top: '50%',
+                                transform: 'translateY(-50%)',
+                                color: 'var(--text-dim)',
+                                pointerEvents: 'none',
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="input"
+                              style={{ paddingLeft: 26, height: 30, fontSize: 12 }}
+                              placeholder="搜索群成员…"
+                              value={memberSearch}
+                              onChange={e => setMemberSearch(e.target.value)}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title="刷新群列表与成员"
+                            onClick={() => void refreshMembersAndChats()}
+                            disabled={loadingChats || loadingMembers}
+                          >
+                            <RefreshCw size={12} />
+                          </button>
+                          {unaddedFiltered.length > 0 && (
                             <button
                               type="button"
                               className="btn btn-sm"
-                              onClick={() => fetchMembers(selectedMemberChatId)}
-                              disabled={loadingMembers || !selectedMemberChatId}
+                              style={{ marginLeft: 'auto' }}
+                              onClick={() => addAllWhitelistUsers(unaddedFiltered)}
                             >
-                              {loadingMembers ? '拉取中…' : '2. 拉取群成员'}
+                              全部添加 ({unaddedFiltered.length})
                             </button>
-                          </>
+                          )}
+                        </div>
+
+                        {loadingMembers ? (
+                          <div style={{ fontSize: 12, color: 'var(--text-dim)', padding: '2px 0' }}>正在加载群成员…</div>
+                        ) : filteredMembers.length === 0 ? (
+                          <div style={{ fontSize: 12, color: 'var(--text-dim)', padding: '2px 0' }}>
+                            {selectableMembers.length === 0 ? '该群暂无其他可添加成员' : '未找到匹配的群成员'}
+                          </div>
+                        ) : (
+                          <div className="chip-list">
+                            {filteredMembers.map(member => {
+                              const added = whitelistSet.has(member.openId)
+                              return (
+                                <button
+                                  key={member.openId}
+                                  type="button"
+                                  title={added ? `${member.name}（点击移出白名单）` : `${member.name}（点击加入白名单）`}
+                                  onClick={() => toggleWhitelistUser(member.openId, member.name)}
+                                  className="chip"
+                                  style={{
+                                    cursor: 'pointer',
+                                    borderColor: added ? 'rgba(74, 222, 128, 0.45)' : 'var(--border)',
+                                    background: added ? 'rgba(34, 197, 94, 0.12)' : 'transparent',
+                                    color: added ? '#86efac' : 'var(--text)',
+                                    transition: 'all 0.15s ease',
+                                  }}
+                                >
+                                  {added ? <Check size={12} /> : <Plus size={12} style={{ color: 'var(--text-dim)' }} />}
+                                  <span>{member.name}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
                         )}
                       </div>
-                      {chatMembers.length > 0 && (
-                        <div className="chip-list">
-                          {chatMembers.map(member => {
-                            const alreadyAdded = draft.feishu.whoCanAsk.whitelist.some(
-                              u => u.openId === member.openId,
-                            )
-                            return (
-                              <span key={member.openId} className="chip">
-                                <span>{member.name}</span>
-                                <button
-                                  type="button"
-                                  disabled={alreadyAdded}
-                                  style={{
-                                    color: alreadyAdded ? 'var(--text-dim)' : '#86efac',
-                                    fontSize: 11,
-                                    cursor: alreadyAdded ? 'default' : 'pointer',
-                                  }}
-                                  onClick={() => addWhitelistUser(member.openId, member.name)}
-                                >
-                                  {alreadyAdded ? '已在白名单' : '+白名单'}
-                                </button>
-                              </span>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )
+              })()}
             </div>
 
             {/* DM & Group scope */}
