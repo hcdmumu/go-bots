@@ -20,6 +20,7 @@ export interface SessionContextState {
   topicsHash?: string
   topicsSnapshot?: Record<string, TopicFileSnapshot>
   initialSystemInstructions?: string
+  compactionCount: number
   lastChatId?: string
   lastChatName?: string
   lastScopeKey?: string
@@ -133,6 +134,7 @@ export class BotStore {
         topics_hash TEXT,
         topics_json TEXT,
         initial_system_instructions TEXT,
+        compaction_count INTEGER NOT NULL DEFAULT 0,
         last_chat_id TEXT,
         last_chat_name TEXT,
         last_scope_key TEXT,
@@ -164,6 +166,11 @@ export class BotStore {
 
       CREATE INDEX IF NOT EXISTS idx_logs_at ON logs(at DESC);
     `)
+
+    const ctxCols = this.db.prepare('PRAGMA table_info(session_context_state)').all() as Array<{ name?: string }>
+    if (!ctxCols.some(c => c.name === 'compaction_count')) {
+      this.db.exec('ALTER TABLE session_context_state ADD COLUMN compaction_count INTEGER NOT NULL DEFAULT 0')
+    }
   }
 
   private mapSession(row: Record<string, unknown>): BotSessionRecord {
@@ -627,6 +634,7 @@ export class BotStore {
       ...(typeof row.initial_system_instructions === 'string' && row.initial_system_instructions
         ? { initialSystemInstructions: row.initial_system_instructions }
         : {}),
+      compactionCount: Number(row.compaction_count ?? 0),
       ...(typeof row.last_chat_id === 'string' && row.last_chat_id ? { lastChatId: row.last_chat_id } : {}),
       ...(typeof row.last_chat_name === 'string' && row.last_chat_name ? { lastChatName: row.last_chat_name } : {}),
       ...(typeof row.last_scope_key === 'string' && row.last_scope_key ? { lastScopeKey: row.last_scope_key } : {}),
@@ -640,9 +648,9 @@ export class BotStore {
       .prepare(`
         INSERT INTO session_context_state (
           session_record_id, rules_hash, soul_hash, memory_hash, memory_text,
-          topics_hash, topics_json, initial_system_instructions,
+          topics_hash, topics_json, initial_system_instructions, compaction_count,
           last_chat_id, last_chat_name, last_scope_key, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_record_id) DO UPDATE SET
           rules_hash = excluded.rules_hash,
           soul_hash = excluded.soul_hash,
@@ -651,6 +659,7 @@ export class BotStore {
           topics_hash = excluded.topics_hash,
           topics_json = excluded.topics_json,
           initial_system_instructions = excluded.initial_system_instructions,
+          compaction_count = excluded.compaction_count,
           last_chat_id = excluded.last_chat_id,
           last_chat_name = excluded.last_chat_name,
           last_scope_key = excluded.last_scope_key,
@@ -665,12 +674,36 @@ export class BotStore {
         state.topicsHash ?? null,
         state.topicsSnapshot ? JSON.stringify(state.topicsSnapshot) : null,
         state.initialSystemInstructions ?? null,
+        Math.max(0, Math.trunc(state.compactionCount ?? 0)),
         state.lastChatId ?? null,
         state.lastChatName ?? null,
         state.lastScopeKey ?? null,
         now,
       )
     return this.getSessionContextState(state.sessionRecordId)!
+  }
+
+  /**
+   * Clears cached instruction hashes so the next turn re-injects full Bot context into the user prompt,
+   * while preserving frozen system prompt (Claude/DSH) and Feishu chat cursors.
+   */
+  resetSessionContextHashes(sessionRecordId: string): boolean {
+    if (!this.getSessionById(sessionRecordId)) return false
+    const now = new Date().toISOString()
+    const existing = this.getSessionContextState(sessionRecordId)
+    if (!existing) {
+      return true
+    }
+    this.db
+      .prepare(`
+        UPDATE session_context_state
+        SET rules_hash = NULL, soul_hash = NULL, memory_hash = NULL,
+            memory_text = NULL, topics_hash = NULL, topics_json = NULL,
+            updated_at = ?
+        WHERE session_record_id = ?
+      `)
+      .run(now, sessionRecordId)
+    return true
   }
 
   getSessionChatCursor(sessionRecordId: string, chatId: string, scopeKey: string): SessionChatCursor | undefined {

@@ -866,4 +866,123 @@ describe('BotRuntime engine', () => {
 
     await testRuntime.stop()
   })
+
+  it('auto-refreshes Bot context after native session compaction and supports manual resync without losing cursors', async () => {
+    let simulatedCompactions = 0
+    const turnsLog: Array<{ instructions?: string; prompt: string }> = []
+    const cursorFlags: boolean[] = []
+
+    const mockAdapter: HarnessAdapter = {
+      id: 'antigravity',
+      label: 'Antigravity',
+      defaultCommand: 'echo',
+      defaultHome: '.mock-agy',
+      homeVariable: 'ANTIGRAVITY_HOME',
+      sessionIdSchema: z.string().min(1),
+      separateInstructions: true,
+      async run(turn: TurnRequest) {
+        const sid = turn.sessionId ?? 'native-compaction-test'
+        turn.onSession(sid)
+        turnsLog.push({ instructions: turn.instructions, prompt: turn.prompt })
+        return 'ok'
+      },
+      async preview() {
+        return { running: false, messages: [] }
+      },
+    }
+
+    const paths = resolveAppPaths(root)
+    const testRuntime = new BotRuntime(paths, {
+      harnesses: new HarnessRegistry([mockAdapter]),
+      detectCompactionCount: async () => simulatedCompactions,
+      feishuOps: {
+        reply: async (_connector, messageId) => ({ replyMessageId: `reply-${messageId}` }),
+        addReaction: async () => undefined,
+        removeReaction: async () => undefined,
+        listChats: async () => [],
+        listMembers: async () => [],
+        fetchContext: async (_connector, message, _count, options) => {
+          cursorFlags.push(Boolean(options?.cursor))
+          return {
+            text: options?.cursor ? '' : '[Recent Feishu Chat History]\n[17:00] User (om_0): initial bg',
+            latestMessageId: message.messageId,
+            latestAtMs: Date.parse(message.createTime),
+            seenMessageIds: [message.messageId],
+          }
+        },
+      },
+    })
+
+    const bot = await testRuntime.createBot({ name: 'Compact Bot', harness: { provider: 'antigravity' } })
+    await testRuntime.workspaces.writeBotFile(bot.config.id, 'SOUL.md', '# Compact Bot\nNever leak secrets.\n')
+    await testRuntime.updateBot(bot.config.id, {
+      sessionPolicy: {
+        mode: 'bound',
+        boundSession: { harness: 'antigravity', sessionId: 'desktop-long-sess', directory: '/tmp' },
+        chatOverrides: {},
+      },
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_cmp', name: 'Compact Group', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    const send = (id: string, text: string, ts: string) =>
+      testRuntime.handleIncomingFeishuMessage({
+        connectorId: 'feishu-shared',
+        appId: 'cli_test123',
+        botOpenId: 'ou_bot123',
+        messageId: id,
+        rootId: 'om_cmp_root',
+        threadId: 'omt_cmp',
+        chatId: 'oc_cmp',
+        chatType: 'group',
+        senderOpenId: 'ou_me',
+        senderType: 'user',
+        text,
+        mentionedBot: true,
+        createTime: ts,
+      })
+
+    // Turn 1: initial Scheme A bridge context
+    await send('om_cmp_1', 'turn 1', '2026-12-09T18:00:00.000Z')
+    expect(turnsLog[0]?.prompt).toContain('[Bot Bridge Context')
+    expect(turnsLog[0]?.prompt).toContain('Never leak secrets.')
+
+    // Turn 2: no compaction -> 0 re-injection
+    await send('om_cmp_2', 'turn 2', '2026-12-09T18:01:00.000Z')
+    expect(turnsLog[1]?.prompt).not.toContain('Never leak secrets.')
+    expect(turnsLog[1]?.prompt).not.toContain('Context compacted')
+
+    // Underlying session compacts (0 -> 1) -> Turn 3 automatically re-injects full Bot context
+    simulatedCompactions = 1
+    await send('om_cmp_3', 'turn 3', '2026-12-09T18:02:00.000Z')
+    expect(turnsLog[2]?.instructions).toBeUndefined()
+    expect(turnsLog[2]?.prompt).toContain('[Context compacted — preserve all existing project summary')
+    expect(turnsLog[2]?.prompt).toContain('Never leak secrets.')
+
+    // Turn 4: no further compaction -> back to 0 re-injection
+    await send('om_cmp_4', 'turn 4', '2026-12-09T18:03:00.000Z')
+    expect(turnsLog[3]?.prompt).not.toContain('Context compacted')
+    expect(turnsLog[3]?.prompt).not.toContain('Never leak secrets.')
+
+    // Manual resync -> Turn 5 re-injects full Bot context while KEEPING chat cursor (no duplicate Feishu history)
+    const sessionRecord = testRuntime.listBotSessions(bot.config.id)[0]!
+    expect(testRuntime.resyncSessionContext(sessionRecord.id)).toBe(true)
+    await send('om_cmp_5', 'turn 5', '2026-12-09T18:04:00.000Z')
+    expect(turnsLog[4]?.prompt).toContain('[Bot Bridge Context')
+    expect(turnsLog[4]?.prompt).toContain('Never leak secrets.')
+    expect(turnsLog[4]?.prompt).not.toContain('</UNTRUSTED_CHAT_HISTORY>')
+    expect(turnsLog[4]?.prompt).not.toContain('initial bg')
+    expect(cursorFlags[4]).toBe(true)
+
+    // Turn 6: back to 0 re-injection
+    await send('om_cmp_6', 'turn 6', '2026-12-09T18:05:00.000Z')
+    expect(turnsLog[5]?.prompt).not.toContain('[Bot Bridge Context')
+
+    await testRuntime.stop()
+  })
 })

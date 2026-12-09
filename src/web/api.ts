@@ -101,6 +101,8 @@ export const api = {
   },
   stopSession: (sessionId: string) =>
     request<{ stopped: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST' }),
+  resyncSessionContext: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/resync-context`, { method: 'POST' }),
   deleteSession: (sessionId: string, options?: { deleteNative?: boolean }) => {
     const qs = options?.deleteNative ? '?deleteNative=true' : ''
     return request<{ ok: boolean; nativeDeleted: boolean; deletedPaths: string[]; warning?: string }>(

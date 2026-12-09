@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createReadStream, existsSync } from 'node:fs'
-import { readdir, realpath, rm } from 'node:fs/promises'
+import { readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -380,6 +380,73 @@ export function antigravityTranscriptPath(home: string, id: string): string {
 
 export function antigravityFullTranscriptPath(home: string, id: string): string {
   return join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl')
+}
+
+/**
+ * Counts compaction events recorded in a native session's local transcript (best-effort, never throws).
+ * Used to detect when an underlying long-running session was compacted so go-bots can automatically
+ * re-inject Bot rules, SOUL.md, and MEMORY.md on the next turn.
+ */
+export async function detectNativeCompactionCount(
+  profile: ResolvedProfile,
+  id: string,
+  directory: string,
+): Promise<number> {
+  if (!id) return 0
+  try {
+    if (profile.provider === 'antigravity') {
+      const candidates = [
+        antigravityTranscriptPath(profile.home, id),
+        antigravityTranscriptPath(join(dirname(profile.home), 'antigravity-cli'), id),
+      ]
+      const target = candidates.find(path => existsSync(path))
+      if (!target) return 0
+      const raw = await readFile(target, 'utf8')
+      let count = 0
+      for (const line of raw.split('\n')) {
+        if (!line.includes('"CHECKPOINT"')) continue
+        const row = json(line)
+        if (row?.type === 'CHECKPOINT') count++
+      }
+      return count
+    }
+
+    if (profile.provider === 'claude') {
+      const filePath = await claudeTranscriptPath(profile, id, directory).catch(() => undefined)
+      if (!filePath || !existsSync(filePath)) return 0
+      const raw = await readFile(filePath, 'utf8')
+      let boundaryCount = 0
+      let summaryCount = 0
+      for (const line of raw.split('\n')) {
+        if (!line.includes('compact_boundary') && !line.includes('isCompactSummary')) continue
+        const row = json(line)
+        if (!row) continue
+        if (row.type === 'system' && row.subtype === 'compact_boundary') boundaryCount++
+        else if (row.isCompactSummary === true) summaryCount++
+      }
+      return boundaryCount > 0 ? boundaryCount : summaryCount
+    }
+
+    if (profile.provider === 'codex') {
+      const filePath = await codexSessionPath(profile, id, directory).catch(() => undefined)
+      if (!filePath || !existsSync(filePath)) return 0
+      const raw = await readFile(filePath, 'utf8')
+      let count = 0
+      for (const line of raw.split('\n')) {
+        if (!line.includes('compact')) continue
+        const row = json(line)
+        if (!row) continue
+        const payload = record(row.payload)
+        if (row.type === 'compacted' || (row.type === 'event_msg' && payload?.type === 'context_compacted')) {
+          count++
+        }
+      }
+      return count
+    }
+  } catch {
+    return 0
+  }
+  return 0
 }
 
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`

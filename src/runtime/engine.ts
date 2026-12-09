@@ -25,7 +25,12 @@ import { FeishuReceiverPool } from '../feishu/pool.ts'
 import { createNativeHarnesses } from '../harness/adapters.ts'
 import { closeAntigravityPools } from '../harness/antigravity-acp.ts'
 import { closeCodexPools } from '../harness/codex-server.ts'
-import { detectNativeSessionMeta, listAntigravityProjects, type AntigravityProjectInfo } from '../harness/native-sessions.ts'
+import {
+  detectNativeCompactionCount,
+  detectNativeSessionMeta,
+  listAntigravityProjects,
+  type AntigravityProjectInfo,
+} from '../harness/native-sessions.ts'
 import type { HarnessRegistry } from '../harness/types.ts'
 import { ensureAppDirs, type AppPaths } from '../infra/paths.ts'
 import { truncatePreview } from '../infra/text.ts'
@@ -79,12 +84,14 @@ export class BotRuntime extends EventEmitter {
   private readonly chatNameCache = new Map<string, Map<string, string>>()
   private readonly memberNameCache = new Map<string, Map<string, string>>()
   private readonly feishuOps: Required<FeishuAdapterOverrides>
+  private readonly detectCompactionCount: typeof detectNativeCompactionCount
 
   constructor(
     readonly paths: AppPaths,
     options?: {
       harnesses?: HarnessRegistry
       feishuOps?: FeishuAdapterOverrides
+      detectCompactionCount?: typeof detectNativeCompactionCount
     },
   ) {
     super()
@@ -93,6 +100,7 @@ export class BotRuntime extends EventEmitter {
     this.store = new BotStore(paths.dbFile)
     this.connectors = new FeishuConnectorStore(paths)
     this.harnesses = options?.harnesses ?? createNativeHarnesses()
+    this.detectCompactionCount = options?.detectCompactionCount ?? detectNativeCompactionCount
     this.feishuOps = {
       reply: options?.feishuOps?.reply ?? replyFeishuMessage,
       addReaction: options?.feishuOps?.addReaction ?? addFeishuReaction,
@@ -475,6 +483,20 @@ export class BotRuntime extends EventEmitter {
     return true
   }
 
+  resyncSessionContext(sessionRecordId: string): boolean {
+    const session = this.store.getSessionById(sessionRecordId)
+    if (!session) return false
+    const ok = this.store.resetSessionContextHashes(sessionRecordId)
+    if (ok) {
+      this.log('info', `已标记会话「${session.title}」在下一轮重新同步完整 Bot 上下文`, {
+        botId: session.botId,
+        sessionId: session.id,
+      })
+      this.emitEvent({ type: 'session_updated', payload: { botId: session.botId, sessionId: session.id } })
+    }
+    return ok
+  }
+
   listScopeOverlaps(): Promise<ScopeOverlapWarning[]> {
     return this.workspaces.listBots().then(bots => detectScopeOverlaps(bots))
   }
@@ -831,11 +853,14 @@ export class BotRuntime extends EventEmitter {
       const existingCursor = this.store.getSessionChatCursor(sessionRecordId, message.chatId, scopeKey)
       const currentChatName = this.resolveChatName(bot, connector.id, message.chatId, message.chatType)
 
-      const [snapshot, rawContextResult] = await Promise.all([
+      const [snapshot, rawContextResult, currentCompactionCount] = await Promise.all([
         this.workspaces.buildInstructionSnapshot(bot, botDir, connector.cli),
         this.feishuOps
           .fetchContext(connector, message, bot.feishu.contextMessageCount, existingCursor ? { cursor: existingCursor } : undefined)
           .catch(() => ''),
+        session.nativeSessionId
+          ? this.detectCompactionCount(profile, session.nativeSessionId, session.directory).catch(() => 0)
+          : Promise.resolve(0),
       ])
 
       const fallbackAtMs = parseFeishuTimeMs(message.createTime)
@@ -851,6 +876,8 @@ export class BotRuntime extends EventEmitter {
 
       const isFreshNativeSession = !session.bound && !session.nativeSessionId
       const rebuildsSystemPromptOnResume = targetHarness === 'claude' || targetHarness === 'dsh'
+      const compactedSinceLastTurn = Boolean(priorContextState && currentCompactionCount > priorContextState.compactionCount)
+      const manualResyncRequested = Boolean(priorContextState && !priorContextState.rulesHash)
 
       let harnessInstructions: string | undefined
       let promptContextBlock: string | undefined
@@ -866,6 +893,26 @@ export class BotRuntime extends EventEmitter {
         harnessInstructions = undefined
         promptContextBlock = snapshot.bridgeText
         nextInitialSystemInstructions = undefined
+      } else if (compactedSinceLastTurn) {
+        // Underlying session was compacted since the last Feishu turn: automatically re-inject full Bot context
+        // in the user prompt so SOUL.md, MEMORY.md, guardrails, and Feishu CLI rules survive compaction.
+        this.log(
+          'info',
+          `检测到原生会话已发生上下文压缩 (${priorContextState.compactionCount} → ${currentCompactionCount})，本轮自动重注完整 Bot 上下文`,
+          { botId, sessionId: sessionRecordId },
+        )
+        harnessInstructions = rebuildsSystemPromptOnResume ? priorContextState.initialSystemInstructions : undefined
+        const header = session.bound
+          ? '[Context compacted — preserve all existing project summary in this session. Refreshing your Feishu bridge rules, SOUL.md, and MEMORY.md:]'
+          : '[Context compacted — refreshing your standing Bot rules, SOUL.md, and MEMORY.md so they remain intact:]'
+        promptContextBlock = `${header}\n\n${snapshot.fullText}`
+        nextInitialSystemInstructions = priorContextState.initialSystemInstructions
+      } else if (manualResyncRequested) {
+        harnessInstructions = rebuildsSystemPromptOnResume ? priorContextState.initialSystemInstructions : undefined
+        promptContextBlock = session.bound
+          ? snapshot.bridgeText
+          : `[Bot Context Refresh — your current standing rules, SOUL.md, and MEMORY.md follow:]\n\n${snapshot.fullText}`
+        nextInitialSystemInstructions = priorContextState.initialSystemInstructions
       } else {
         // Turn 2+ for both Scenario 1 and Scenario 2: preserve system prompt prefix and only tail-append diffs.
         harnessInstructions = rebuildsSystemPromptOnResume ? priorContextState.initialSystemInstructions : undefined
@@ -952,6 +999,7 @@ export class BotRuntime extends EventEmitter {
         topicsHash: snapshot.topicsHash,
         topicsSnapshot: snapshot.topicsSnapshot,
         initialSystemInstructions: nextInitialSystemInstructions,
+        compactionCount: Math.max(currentCompactionCount, priorContextState?.compactionCount ?? 0),
         lastChatId: message.chatId,
         lastChatName: currentChatName,
         lastScopeKey: scopeKey,

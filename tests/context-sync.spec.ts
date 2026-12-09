@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import { buildInstructionDelta, computeLineDiff } from '../src/bot/context-sync.
 import type { SessionContextState } from '../src/bot/store.ts'
 import { BotWorkspaceManager } from '../src/bot/workspace.ts'
 import { assembleFeishuContext, feishuContextScopeKey, filterMessagesAfterCursor, type FeishuContextMessage } from '../src/feishu/context.ts'
+import { antigravityTranscriptPath, detectNativeCompactionCount } from '../src/harness/native-sessions.ts'
 import { ensureAppDirs, resolveAppPaths, type AppPaths } from '../src/infra/paths.ts'
 
 describe('context-sync & incremental Feishu context', () => {
@@ -48,6 +49,7 @@ describe('context-sync & incremental Feishu context', () => {
       memoryText: snap1.memoryText,
       topicsHash: snap1.topicsHash,
       topicsSnapshot: snap1.topicsSnapshot,
+      compactionCount: 0,
       updatedAt: new Date().toISOString(),
     }
 
@@ -169,5 +171,30 @@ describe('context-sync & incremental Feishu context', () => {
       'om_curr',
     )
     expect(filtered.map(m => m.messageId)).toEqual(['om_b'])
+  })
+
+  it('counts Antigravity CHECKPOINT compaction entries without false positives from prose', async () => {
+    const fakeHome = join(root, '.gemini', 'antigravity')
+    const sessionId = '11111111-2222-3333-4444-555555555555'
+    const transcript = antigravityTranscriptPath(fakeHome, sessionId)
+    await mkdir(join(fakeHome, 'brain', sessionId, '.system_generated', 'logs'), { recursive: true })
+    await writeFile(
+      transcript,
+      [
+        JSON.stringify({ type: 'USER_INPUT', content: 'hello' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Talking about "CHECKPOINT" in prose' }),
+        JSON.stringify({ type: 'CHECKPOINT', content: '# Resuming from a compaction\n...' }),
+        JSON.stringify({ type: 'USER_INPUT', content: 'continue' }),
+        JSON.stringify({ type: 'CHECKPOINT', content: '# Resuming from a compaction\n...' }),
+      ].join('\n') + '\n',
+      'utf8',
+    )
+
+    const count = await detectNativeCompactionCount(
+      { provider: 'antigravity', command: 'agy', home: fakeHome, revision: 'test' },
+      sessionId,
+      root,
+    )
+    expect(count).toBe(2)
   })
 })

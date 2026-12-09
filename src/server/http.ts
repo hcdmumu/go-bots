@@ -352,6 +352,15 @@ async function handleApi(
       return
     }
 
+    const sessionResyncMatch = /^\/api\/sessions\/([^/]+)\/resync-context$/.exec(pathname)
+    if (sessionResyncMatch && method === 'POST') {
+      const sessionId = decodeURIComponent(sessionResyncMatch[1]!)
+      const ok = runtime.resyncSessionContext(sessionId)
+      if (!ok) return sendError(res, 404, 'Session not found')
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
     // --- Harnesses ---
     if (pathname === '/api/harnesses/models' && method === 'POST') {
       const body = z

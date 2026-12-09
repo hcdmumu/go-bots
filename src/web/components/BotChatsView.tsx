@@ -6,6 +6,7 @@ import {
   ExternalLink,
   MessageSquare,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   Terminal,
@@ -61,6 +62,7 @@ export function BotChatsView({ botId, refreshTick }: Props) {
   const [confirmDelete, setConfirmDelete] = useState<BotSessionRecord | null>(null)
   const [notice, setNotice] = useState<ToastNotice | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const [resyncing, setResyncing] = useState(false)
 
   // Reset to page 1 when bot, search, or status filter changes.
   useEffect(() => {
@@ -136,6 +138,27 @@ export function BotChatsView({ botId, refreshTick }: Props) {
     await api.stopSession(selectedId)
     const updated = await api.getSessionDetail(selectedId, { includeNative: viewMode === 'native' })
     setDetail(updated)
+  }
+
+  const resyncContext = async () => {
+    if (!selectedId || resyncing) return
+    setResyncing(true)
+    try {
+      await api.resyncSessionContext(selectedId)
+      setNotice({
+        id: Date.now(),
+        kind: 'success',
+        text: '已标记重新同步：下一条消息将自动重注完整 Bot 规则、SOUL.md 与 MEMORY.md。',
+      })
+    } catch (error) {
+      setNotice({
+        id: Date.now(),
+        kind: 'error',
+        text: `重新同步失败：${error instanceof Error ? error.message : String(error)}`,
+      })
+    } finally {
+      setResyncing(false)
+    }
   }
 
   const executeDeleteSession = async (session: BotSessionRecord, deleteNative: boolean) => {
@@ -345,6 +368,16 @@ export function BotChatsView({ botId, refreshTick }: Props) {
                     <Square size={12} /> 停止
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  title="清空该会话的指令同步缓存，下一轮自动重注完整 Bot 规则、SOUL.md 和 MEMORY.md"
+                  onClick={resyncContext}
+                  disabled={resyncing}
+                >
+                  <RotateCcw size={12} />
+                  {resyncing ? '同步中...' : '重新同步上下文'}
+                </button>
                 {detail.nativeHistory?.nativeUrl && (
                   <a className="btn btn-sm" href={detail.nativeHistory.nativeUrl}>
                     <ExternalLink size={12} /> 原生打开

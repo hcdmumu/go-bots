@@ -1384,7 +1384,7 @@ export function BotSettingsView({
                 <div>
                   <div className="row-title">自动附带飞书历史消息数</div>
                   <div className="row-desc">
-                    每轮对话自动预拉取最近 N 条群聊/线程消息作为上下文（范围 0–50；设为 0 则关闭自动预拉取）
+                    首次进入群/话题时预拉取最近 N 条背景，后续轮次仅按此上限拉取新增插话（范围 0–50；设为 0 则关闭自动预拉取）
                   </div>
                 </div>
               </div>
