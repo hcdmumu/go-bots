@@ -14,8 +14,52 @@ export interface FeishuContextMessage {
   replies?: FeishuContextMessage[]
 }
 
+export interface FeishuContextCursor {
+  lastSeenMessageId?: string
+  lastSeenAtMs?: number
+  seenIds?: readonly string[]
+}
+
+export interface FeishuContextOptions {
+  cursor?: FeishuContextCursor
+}
+
+export interface FeishuContextFetchResult {
+  text: string
+  latestMessageId?: string
+  latestAtMs?: number
+  seenMessageIds: string[]
+}
+
 const MAX_CONTEXT_CHARS = 6000
 const MAX_SINGLE_MESSAGE_CHARS = 800
+const SHORT_THREAD_THRESHOLD = 2
+const SHORT_THREAD_MAIN_CHAT_WINDOW = 5
+
+export function feishuContextScopeKey(message: Pick<IncomingFeishuMessage, 'rootId' | 'threadId'>): string {
+  if (message.rootId) return `thread:${message.rootId}`
+  if (message.threadId) return `thread:${message.threadId}`
+  return 'main'
+}
+
+export function parseFeishuTimeMs(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (/^\d{13,}$/.test(trimmed)) {
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? n : undefined
+  }
+  if (/^\d{10}$/.test(trimmed)) {
+    const n = Number(trimmed) * 1000
+    return Number.isFinite(n) ? n : undefined
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)
+    ? trimmed.replace(' ', 'T')
+    : trimmed
+  const parsed = Date.parse(normalized)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
 
 function extractJson(raw: string): Record<string, unknown> | undefined {
   const start = raw.indexOf('{')
@@ -79,7 +123,11 @@ function parseRawMessage(raw: unknown): FeishuContextMessage | undefined {
   }
 }
 
-export function formatContextLines(messages: readonly FeishuContextMessage[], excludeMessageId: string): string {
+export function formatContextLines(
+  messages: readonly FeishuContextMessage[],
+  excludeMessageId: string,
+  excludeIds?: ReadonlySet<string>,
+): string {
   const lines: string[] = []
   let usedChars = 0
 
@@ -91,14 +139,14 @@ export function formatContextLines(messages: readonly FeishuContextMessage[], ex
   }
 
   for (const msg of messages) {
-    if (msg.messageId !== excludeMessageId && msg.text) {
+    if (msg.messageId !== excludeMessageId && !excludeIds?.has(msg.messageId) && msg.text) {
       const tag = msg.senderType === 'user' ? '' : ' [bot]'
       const header = `[${msg.createTime}] ${msg.senderName}${tag} (${msg.messageId}): ${msg.text}`
       if (!appendLine(header)) break
     }
     if (msg.replies && msg.replies.length > 0) {
       for (const reply of msg.replies.slice(-4)) {
-        if (reply.messageId === excludeMessageId || !reply.text) continue
+        if (reply.messageId === excludeMessageId || excludeIds?.has(reply.messageId) || !reply.text) continue
         const rTag = reply.senderType === 'user' ? '' : ' [bot]'
         const rLine = `  ↳ [${reply.createTime}] ${reply.senderName}${rTag} (${reply.messageId}): ${reply.text}`
         if (!appendLine(rLine)) break
@@ -106,6 +154,159 @@ export function formatContextLines(messages: readonly FeishuContextMessage[], ex
     }
   }
   return lines.join('\n')
+}
+
+export function filterMessagesAfterCursor(
+  messages: readonly FeishuContextMessage[],
+  cursor: FeishuContextCursor,
+  currentMessageId: string,
+): FeishuContextMessage[] {
+  const seenSet = new Set(cursor.seenIds ?? [])
+  if (cursor.lastSeenMessageId) seenSet.add(cursor.lastSeenMessageId)
+  seenSet.add(currentMessageId)
+
+  let candidates: readonly FeishuContextMessage[] = messages
+  if (cursor.lastSeenMessageId) {
+    const anchorIndex = messages.findIndex(m => m.messageId === cursor.lastSeenMessageId)
+    if (anchorIndex >= 0) {
+      candidates = messages.slice(anchorIndex + 1)
+    }
+  }
+
+  const out: FeishuContextMessage[] = []
+  for (const msg of candidates) {
+    if (seenSet.has(msg.messageId)) continue
+    if (cursor.lastSeenAtMs !== undefined) {
+      const msgTime = parseFeishuTimeMs(msg.createTime)
+      if (msgTime !== undefined && msgTime < cursor.lastSeenAtMs) continue
+    }
+    const filteredReplies = msg.replies?.filter(reply => {
+      if (seenSet.has(reply.messageId)) return false
+      if (cursor.lastSeenAtMs !== undefined) {
+        const replyTime = parseFeishuTimeMs(reply.createTime)
+        if (replyTime !== undefined && replyTime < cursor.lastSeenAtMs) return false
+      }
+      return true
+    })
+    out.push({
+      ...msg,
+      ...(filteredReplies && filteredReplies.length > 0 ? { replies: filteredReplies } : { replies: undefined }),
+    })
+  }
+  return out
+}
+
+function collectObservedCursorMeta(
+  message: Pick<IncomingFeishuMessage, 'messageId' | 'createTime'>,
+  lists: Array<readonly FeishuContextMessage[]>,
+  parentMsg?: FeishuContextMessage,
+): { latestMessageId?: string; latestAtMs?: number; seenMessageIds: string[] } {
+  const seen = new Set<string>([message.messageId])
+  let latestMessageId: string | undefined = message.messageId
+  let latestAtMs = parseFeishuTimeMs(message.createTime)
+
+  const visit = (msg: FeishuContextMessage) => {
+    seen.add(msg.messageId)
+    const ts = parseFeishuTimeMs(msg.createTime)
+    if (ts !== undefined && (latestAtMs === undefined || ts >= latestAtMs)) {
+      latestAtMs = ts
+      latestMessageId = msg.messageId
+    }
+    if (msg.replies) {
+      for (const r of msg.replies) visit(r)
+    }
+  }
+
+  for (const list of lists) {
+    for (const msg of list) visit(msg)
+  }
+  if (parentMsg) seen.add(parentMsg.messageId)
+
+  return {
+    latestMessageId,
+    ...(latestAtMs !== undefined ? { latestAtMs } : {}),
+    seenMessageIds: [...seen],
+  }
+}
+
+export function assembleFeishuContext(params: {
+  message: Pick<IncomingFeishuMessage, 'messageId' | 'createTime' | 'threadId' | 'rootId' | 'parentId'>
+  threadMsgs: readonly FeishuContextMessage[]
+  recentMsgs: readonly FeishuContextMessage[]
+  parentMsg?: FeishuContextMessage
+  cursor?: FeishuContextCursor
+}): FeishuContextFetchResult {
+  const { message, threadMsgs, recentMsgs, parentMsg, cursor } = params
+  const isThread = Boolean(message.threadId || message.rootId)
+  const sections: string[] = []
+
+  if (cursor) {
+    const newThreadMsgs = isThread ? filterMessagesAfterCursor(threadMsgs, cursor, message.messageId) : []
+    const newRecentMsgs = !isThread ? filterMessagesAfterCursor(recentMsgs, cursor, message.messageId) : []
+    const includedIds = new Set<string>([
+      ...newThreadMsgs.map(m => m.messageId),
+      ...newRecentMsgs.map(m => m.messageId),
+      ...(cursor.seenIds ?? []),
+    ])
+    if (cursor.lastSeenMessageId) includedIds.add(cursor.lastSeenMessageId)
+
+    if (parentMsg && parentMsg.messageId !== message.messageId && !includedIds.has(parentMsg.messageId) && parentMsg.text) {
+      const tag = parentMsg.senderType === 'user' ? '' : ' [bot]'
+      sections.push(
+        `[Replied-To Message]\n[${parentMsg.createTime}] ${parentMsg.senderName}${tag} (${parentMsg.messageId}): ${parentMsg.text}`,
+      )
+    }
+
+    if (newThreadMsgs.length > 0) {
+      const text = formatContextLines(newThreadMsgs, message.messageId)
+      if (text) sections.push(`[New messages in this thread since your last reply]\n${text}`)
+    }
+
+    if (newRecentMsgs.length > 0) {
+      const text = formatContextLines(newRecentMsgs, message.messageId)
+      if (text) sections.push(`[New messages in this chat since your last reply]\n${text}`)
+    }
+
+    const meta = collectObservedCursorMeta(message, [threadMsgs, recentMsgs], parentMsg)
+    return { text: sections.join('\n\n'), ...meta }
+  }
+
+  // First contact with this chat/thread scope: bounded background window.
+  const threadIds = new Set(threadMsgs.map(m => m.messageId))
+  const filteredRecent = recentMsgs.filter(m => !threadIds.has(m.messageId))
+  const alreadyCoveredIds = new Set<string>([
+    ...threadMsgs.map(m => m.messageId),
+    ...filteredRecent.map(m => m.messageId),
+  ])
+
+  if (
+    parentMsg &&
+    parentMsg.messageId !== message.messageId &&
+    !alreadyCoveredIds.has(parentMsg.messageId) &&
+    parentMsg.text
+  ) {
+    const tag = parentMsg.senderType === 'user' ? '' : ' [bot]'
+    sections.push(
+      `[Replied-To Message]\n[${parentMsg.createTime}] ${parentMsg.senderName}${tag} (${parentMsg.messageId}): ${parentMsg.text}`,
+    )
+  }
+
+  if (threadMsgs.length > 0) {
+    const threadText = formatContextLines(threadMsgs, message.messageId)
+    if (threadText) {
+      sections.push(`[Current Feishu Thread Context]\n${threadText}`)
+    }
+  }
+
+  if (filteredRecent.length > 0) {
+    const recentText = formatContextLines(filteredRecent, message.messageId)
+    if (recentText) {
+      sections.push(`[Recent Feishu Chat History]\n${recentText}`)
+    }
+  }
+
+  const meta = collectObservedCursorMeta(message, [threadMsgs, filteredRecent], parentMsg)
+  return { text: sections.join('\n\n'), ...meta }
 }
 
 async function fetchRecentChatMessages(
@@ -186,49 +387,84 @@ async function fetchSingleMessage(
 }
 
 /**
- * Fetches recent chat history and (when applicable) the current thread / replied-to message.
+ * Fetches Feishu context with cursor awareness:
+ * - First contact (`!options?.cursor`): bounded background snapshot (thread history, plus a short main-chat
+ *   window only if the thread is brand new; or main-chat history when outside a thread).
+ * - Follow-ups (`options?.cursor`): only new messages after the cursor in the current thread/chat, plus
+ *   any explicitly quoted `parentId` not yet seen by this session.
  * Always best-effort: failures degrade gracefully without blocking the bot's reply.
  */
+export async function fetchFeishuMessageContextDetailed(
+  connector: FeishuConnectorConfig,
+  message: IncomingFeishuMessage,
+  messageCount = 10,
+  options?: FeishuContextOptions,
+): Promise<FeishuContextFetchResult> {
+  const limit = Math.min(Math.max(Math.trunc(messageCount), 0), 50)
+  const cursor = options?.cursor
+  const fallbackSeen = [message.messageId]
+  const fallbackAt = parseFeishuTimeMs(message.createTime)
+
+  if (limit === 0) {
+    return {
+      text: '',
+      latestMessageId: message.messageId,
+      ...(fallbackAt !== undefined ? { latestAtMs: fallbackAt } : {}),
+      seenMessageIds: fallbackSeen,
+    }
+  }
+
+  const threadTarget = message.threadId || message.rootId
+  const isThread = Boolean(threadTarget)
+
+  let threadMsgs: FeishuContextMessage[] = []
+  let recentMsgs: FeishuContextMessage[] = []
+
+  if (isThread && threadTarget) {
+    threadMsgs = await fetchThreadMessages(connector, threadTarget, limit).catch(() => [])
+    // Only on first contact with a very short thread (<= 2 prior messages), fetch a small main-chat window
+    // so the bot has context for why the thread was started without drowning in unrelated chat noise.
+    if (!cursor) {
+      const priorThreadCount = threadMsgs.filter(m => m.messageId !== message.messageId).length
+      if (priorThreadCount <= SHORT_THREAD_THRESHOLD) {
+        const smallLimit = Math.min(limit, SHORT_THREAD_MAIN_CHAT_WINDOW)
+        recentMsgs = await fetchRecentChatMessages(connector, message.chatId, smallLimit).catch(() => [])
+      }
+    }
+  } else {
+    recentMsgs = await fetchRecentChatMessages(connector, message.chatId, limit).catch(() => [])
+  }
+
+  // Fetch explicitly replied-to message whenever it is not already covered by fetched messages or prior cursor.
+  let parentMsg: FeishuContextMessage | undefined
+  if (message.parentId && message.parentId !== message.messageId) {
+    const alreadySeen = new Set<string>([
+      ...threadMsgs.map(m => m.messageId),
+      ...recentMsgs.map(m => m.messageId),
+      ...(cursor?.seenIds ?? []),
+    ])
+    if (cursor?.lastSeenMessageId) alreadySeen.add(cursor.lastSeenMessageId)
+    if (!alreadySeen.has(message.parentId)) {
+      parentMsg = await fetchSingleMessage(connector, message.parentId).catch(() => undefined)
+    }
+  }
+
+  return assembleFeishuContext({
+    message,
+    threadMsgs,
+    recentMsgs,
+    parentMsg,
+    cursor,
+  })
+}
+
+/** Backwards-compatible wrapper returning only the formatted context text. */
 export async function fetchFeishuMessageContext(
   connector: FeishuConnectorConfig,
   message: IncomingFeishuMessage,
   messageCount = 10,
+  options?: FeishuContextOptions,
 ): Promise<string> {
-  const limit = Math.min(Math.max(Math.trunc(messageCount), 0), 50)
-  if (limit === 0) return ''
-
-  const sections: string[] = []
-  const threadTarget = message.threadId || message.rootId
-  const [threadMsgs, recentMsgs, parentMsg] = await Promise.all([
-    threadTarget ? fetchThreadMessages(connector, threadTarget, limit).catch(() => []) : Promise.resolve([]),
-    fetchRecentChatMessages(connector, message.chatId, limit).catch(() => []),
-    message.parentId && message.parentId !== message.rootId
-      ? fetchSingleMessage(connector, message.parentId).catch(() => undefined)
-      : Promise.resolve(undefined),
-  ])
-
-  if (parentMsg && parentMsg.messageId !== message.messageId && parentMsg.text) {
-    const tag = parentMsg.senderType === 'user' ? '' : ' [bot]'
-    sections.push(
-      `[Replied-To Message]\n[${parentMsg.createTime}] ${parentMsg.senderName}${tag} (${parentMsg.messageId}): ${parentMsg.text}`,
-    )
-  }
-
-  if (threadMsgs.length > 0) {
-    const threadText = formatContextLines(threadMsgs, message.messageId)
-    if (threadText) {
-      sections.push(`[Current Feishu Thread Context]\n${threadText}`)
-    }
-  }
-
-  if (recentMsgs.length > 0) {
-    const seen = new Set(threadMsgs.map(m => m.messageId))
-    const filteredRecent = recentMsgs.filter(m => !seen.has(m.messageId))
-    const recentText = formatContextLines(filteredRecent, message.messageId)
-    if (recentText) {
-      sections.push(`[Recent Feishu Chat History]\n${recentText}`)
-    }
-  }
-
-  return sections.join('\n\n')
+  const result = await fetchFeishuMessageContextDetailed(connector, message, messageCount, options)
+  return result.text
 }

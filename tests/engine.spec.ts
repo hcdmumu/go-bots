@@ -527,4 +527,343 @@ describe('BotRuntime engine', () => {
     while (releaseGates.length > 0) releaseGates.shift()?.()
     await concurrentRuntime.stop()
   })
+
+  it('implements Scenario 1 (isolated) and Scenario 2 (bound Scheme A) with incremental cursors and hash deltas', async () => {
+    const turnsLog: Array<{
+      harness: string
+      sessionId?: string
+      instructions?: string
+      prompt: string
+    }> = []
+    const fetchCalls: Array<{
+      messageId: string
+      chatId: string
+      hasCursor: boolean
+      seenIds: string[]
+    }> = []
+
+    const makeMockAdapter = (id: 'antigravity' | 'claude'): HarnessAdapter => ({
+      id,
+      label: id,
+      defaultCommand: 'echo',
+      defaultHome: `.mock-${id}`,
+      homeVariable: `${id.toUpperCase()}_HOME`,
+      sessionIdSchema: z.string().min(1),
+      separateInstructions: true,
+      async run(turn: TurnRequest) {
+        const sid = turn.sessionId ?? `${id}-native-${turnsLog.length + 1}`
+        turn.onSession(sid)
+        turnsLog.push({
+          harness: id,
+          sessionId: turn.sessionId,
+          instructions: turn.instructions,
+          prompt: turn.prompt,
+        })
+        return `ok:${turn.prompt.split('\n').at(-1)}`
+      },
+      async preview() {
+        return { running: false, messages: [] }
+      },
+    })
+
+    const paths = resolveAppPaths(root)
+    const testRuntime = new BotRuntime(paths, {
+      harnesses: new HarnessRegistry([makeMockAdapter('antigravity'), makeMockAdapter('claude')]),
+      feishuOps: {
+        reply: async (_connector, messageId) => ({ replyMessageId: `reply-${messageId}` }),
+        addReaction: async () => undefined,
+        removeReaction: async () => undefined,
+        listChats: async () => [],
+        listMembers: async () => [],
+        fetchContext: async (_connector, message, _count, options) => {
+          fetchCalls.push({
+            messageId: message.messageId,
+            chatId: message.chatId,
+            hasCursor: Boolean(options?.cursor),
+            seenIds: [...(options?.cursor?.seenIds ?? [])],
+          })
+          // Simulate real cursor behavior: first contact returns background, follow-up returns empty unless bystander inserted.
+          if (!options?.cursor) {
+            return {
+              text: `[Recent Feishu Chat History]\n[17:00] Alice (om_bg_${message.messageId}): background for ${message.chatId}`,
+              latestMessageId: message.messageId,
+              latestAtMs: Date.parse(message.createTime),
+              seenMessageIds: [`om_bg_${message.messageId}`, message.messageId],
+            }
+          }
+          if (message.messageId === 'om_b_back') {
+            return {
+              text: '[New messages in this thread since your last reply]\n[17:25] QA (om_qa_new): verified in staging',
+              latestMessageId: 'om_qa_new',
+              latestAtMs: Date.parse(message.createTime),
+              seenMessageIds: ['om_qa_new', message.messageId],
+            }
+          }
+          return {
+            text: '',
+            latestMessageId: message.messageId,
+            latestAtMs: Date.parse(message.createTime),
+            seenMessageIds: [message.messageId],
+          }
+        },
+      },
+    })
+
+    // --- Scenario 1: Isolated Antigravity Bot ---
+    const isoBot = await testRuntime.createBot({ name: 'Iso Bot', harness: { provider: 'antigravity' } })
+    await testRuntime.workspaces.writeBotFile(isoBot.config.id, 'SOUL.md', '# Iso Bot\nRule One\n')
+    await testRuntime.workspaces.writeBotFile(isoBot.config.id, 'MEMORY.md', '# Memory\n- Fact A\n')
+    await testRuntime.updateBot(isoBot.config.id, {
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_iso', name: 'Iso Group', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    // Turn 1: fresh isolated session -> native instructions + background history
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_iso_1',
+      chatId: 'oc_iso',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'start task',
+      mentionedBot: true,
+      createTime: '2026-12-09T17:00:00.000Z',
+    })
+    expect(turnsLog[0]?.instructions).toContain('Rule One')
+    expect(turnsLog[0]?.instructions).toContain('Feishu Context, On-Demand Fetch & Clarification')
+    expect(turnsLog[0]?.prompt).not.toContain('[Bot Bridge Context')
+    expect(turnsLog[0]?.prompt).toContain('<UNTRUSTED_CHAT_HISTORY>')
+    expect(fetchCalls[0]?.hasCursor).toBe(false)
+
+    // Turn 2: follow-up in reply thread (rootId=om_iso_1) with no changes -> 0 instructions, 0 history
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_iso_2',
+      rootId: 'om_iso_1',
+      threadId: 'omt_iso_1',
+      chatId: 'oc_iso',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'continue please',
+      mentionedBot: false,
+      createTime: '2026-12-09T17:01:00.000Z',
+    })
+    expect(turnsLog[1]?.instructions).toBeUndefined()
+    expect(turnsLog[1]?.prompt).not.toContain('<UNTRUSTED_CHAT_HISTORY>')
+    expect(turnsLog[1]?.prompt).not.toContain('SOUL.md')
+    expect(turnsLog[1]?.prompt).toMatch(/^\[Feishu Group "Iso Group"[^\n]*\]\ncontinue please$/)
+    expect(fetchCalls[1]?.hasCursor).toBe(true)
+
+    // Turn 3: MEMORY.md modified -> delta appended in user prompt, instructions still undefined
+    await testRuntime.workspaces.writeBotFile(isoBot.config.id, 'MEMORY.md', '# Memory\n- Fact A\n- Fact B\n')
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_iso_3',
+      rootId: 'om_iso_1',
+      threadId: 'omt_iso_1',
+      chatId: 'oc_iso',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'check memory',
+      mentionedBot: false,
+      createTime: '2026-12-09T17:02:00.000Z',
+    })
+    expect(turnsLog[2]?.instructions).toBeUndefined()
+    expect(turnsLog[2]?.prompt).toContain('MEMORY.md changed')
+    expect(turnsLog[2]?.prompt).toContain('Added:\n- Fact B')
+
+    // --- Scenario 2: Bound Antigravity Bot (Scheme A) ---
+    const boundBot = await testRuntime.createBot({ name: 'Bound Bot', harness: { provider: 'antigravity' } })
+    await testRuntime.workspaces.writeBotFile(boundBot.config.id, 'SOUL.md', '# Bound Bot\nFollow worktree rules.\n')
+    await testRuntime.workspaces.writeBotFile(boundBot.config.id, 'MEMORY.md', '# Memory\n- Keep secrets out\n')
+    await testRuntime.updateBot(boundBot.config.id, {
+      sessionPolicy: {
+        mode: 'bound',
+        boundSession: { harness: 'antigravity', sessionId: 'desktop-sess-001', directory: '/tmp' },
+        chatOverrides: {},
+      },
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [
+          { chatId: 'oc_b1', name: 'SIF Group', trigger: 'mention' },
+          { chatId: 'oc_b2', name: 'Ops Group', trigger: 'mention' },
+        ],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    // Bound Turn 1 in Thread 1 -> instructions=undefined (KV cache safe), full Scheme A bridge context in prompt
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_b1',
+      rootId: 'om_b_root',
+      threadId: 'omt_b1',
+      chatId: 'oc_b1',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'check 500 error',
+      mentionedBot: true,
+      createTime: '2026-12-09T17:10:00.000Z',
+    })
+    const bTurn1 = turnsLog[3]!
+    expect(bTurn1.sessionId).toBe('desktop-sess-001')
+    expect(bTurn1.instructions).toBeUndefined()
+    expect(bTurn1.prompt).toContain('[Bot Bridge Context — preserve all existing project and conversation context')
+    expect(bTurn1.prompt).toContain('Follow worktree rules.')
+    expect(bTurn1.prompt).toContain('Keep secrets out')
+    expect(bTurn1.prompt).toContain('<UNTRUSTED_CHAT_HISTORY>')
+
+    // Bound Turn 2 in same Thread 1 -> 0 bridge context, 0 history
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_b2',
+      rootId: 'om_b_root',
+      threadId: 'omt_b1',
+      chatId: 'oc_b1',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'fix the nil pointer',
+      mentionedBot: false,
+      createTime: '2026-12-09T17:11:00.000Z',
+    })
+    const bTurn2 = turnsLog[4]!
+    expect(bTurn2.instructions).toBeUndefined()
+    expect(bTurn2.prompt).not.toContain('[Bot Bridge Context')
+    expect(bTurn2.prompt).not.toContain('<UNTRUSTED_CHAT_HISTORY>')
+    expect(bTurn2.prompt).not.toContain('switched')
+
+    // Bound Turn 3: switch to main chat in same group -> fresh main cursor + switch note, no bridge re-injection
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_b_main',
+      chatId: 'oc_b1',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'set threshold to 0.85',
+      mentionedBot: true,
+      createTime: '2026-12-09T17:20:00.000Z',
+    })
+    const bTurn3 = turnsLog[5]!
+    expect(bTurn3.prompt).not.toContain('[Bot Bridge Context')
+    expect(bTurn3.prompt).toContain('main chat — switched from thread om_b_root')
+    expect(bTurn3.prompt).toContain('<UNTRUSTED_CHAT_HISTORY>')
+    expect(fetchCalls[5]?.hasCursor).toBe(false)
+
+    // Bound Turn 4: switch back to old thread -> preserves old thread cursor + delivers only new bystander message
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_b_back',
+      rootId: 'om_b_root',
+      threadId: 'omt_b1',
+      chatId: 'oc_b1',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'merge to main',
+      mentionedBot: false,
+      createTime: '2026-12-09T17:26:00.000Z',
+    })
+    const bTurn4 = turnsLog[6]!
+    expect(bTurn4.prompt).toContain('switched back to thread om_b_root from main chat')
+    expect(bTurn4.prompt).toContain('verified in staging')
+    expect(fetchCalls[6]?.hasCursor).toBe(true)
+
+    // Bound Turn 5: cross-group switch to Ops Group -> uses Ops Group name + switched from "SIF Group" + fresh cursor
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_b_other_grp',
+      chatId: 'oc_b2',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'check ops alert',
+      mentionedBot: true,
+      createTime: '2026-12-09T17:30:00.000Z',
+    })
+    const bTurn5 = turnsLog[7]!
+    expect(bTurn5.prompt).toContain('Feishu Group "Ops Group" (switched from "SIF Group")')
+    expect(fetchCalls[7]?.hasCursor).toBe(false)
+
+    // --- Claude Isolated Session: freezes Turn 1 system instructions on Turn 2+ to keep KV Cache intact ---
+    const claudeBot = await testRuntime.createBot({ name: 'Claude Bot', harness: { provider: 'claude' } })
+    await testRuntime.workspaces.writeBotFile(claudeBot.config.id, 'SOUL.md', '# Claude Bot\nOriginal soul.\n')
+    await testRuntime.updateBot(claudeBot.config.id, {
+      feishu: {
+        connectorId: 'feishu-shared',
+        allowDm: false,
+        allowOtherGroups: false,
+        groups: [{ chatId: 'oc_claude', name: 'Claude Group', trigger: 'mention' }],
+        whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
+      },
+    })
+
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_cl_1',
+      chatId: 'oc_claude',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'hello claude',
+      mentionedBot: true,
+      createTime: '2026-12-09T17:35:00.000Z',
+    })
+    await testRuntime.workspaces.writeBotFile(claudeBot.config.id, 'SOUL.md', '# Claude Bot\nUpdated soul.\n')
+    await testRuntime.handleIncomingFeishuMessage({
+      connectorId: 'feishu-shared',
+      appId: 'cli_test123',
+      botOpenId: 'ou_bot123',
+      messageId: 'om_cl_2',
+      rootId: 'om_cl_1',
+      chatId: 'oc_claude',
+      chatType: 'group',
+      senderOpenId: 'ou_me',
+      senderType: 'user',
+      text: 'follow up claude',
+      mentionedBot: false,
+      createTime: '2026-12-09T17:36:00.000Z',
+    })
+
+    const cTurn1 = turnsLog[8]!
+    const cTurn2 = turnsLog[9]!
+    expect(cTurn1.instructions).toContain('Original soul.')
+    // Byte-for-byte identical frozen system prompt on Turn 2 -> KV Cache prefix preserved!
+    expect(cTurn2.instructions).toBe(cTurn1.instructions)
+    // Updated SOUL.md delivered via tail-append in Turn 2 user prompt
+    expect(cTurn2.prompt).toContain('[Your SOUL.md was updated')
+    expect(cTurn2.prompt).toContain('Updated soul.')
+
+    await testRuntime.stop()
+  })
 })

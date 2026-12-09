@@ -4,6 +4,37 @@ import type { BotSessionRecord, HarnessProvider, PermissionMode, RuntimeLogEntry
 
 export const LOG_RETENTION_DAYS = 7
 const PRUNE_INTERVAL_MS = 60 * 60_000
+const MAX_CURSOR_SEEN_IDS = 60
+
+export interface TopicFileSnapshot {
+  fingerprint: string
+  text?: string
+}
+
+export interface SessionContextState {
+  sessionRecordId: string
+  rulesHash?: string
+  soulHash?: string
+  memoryHash?: string
+  memoryText?: string
+  topicsHash?: string
+  topicsSnapshot?: Record<string, TopicFileSnapshot>
+  initialSystemInstructions?: string
+  lastChatId?: string
+  lastChatName?: string
+  lastScopeKey?: string
+  updatedAt: string
+}
+
+export interface SessionChatCursor {
+  sessionRecordId: string
+  chatId: string
+  scopeKey: string
+  lastSeenMessageId?: string
+  lastSeenAtMs?: number
+  seenIds: string[]
+  updatedAt: string
+}
 
 export class BotStore {
   private readonly db: DatabaseSync
@@ -92,6 +123,34 @@ export class BotStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_bot_threads_session ON bot_threads(session_record_id);
+
+      CREATE TABLE IF NOT EXISTS session_context_state (
+        session_record_id TEXT PRIMARY KEY,
+        rules_hash TEXT,
+        soul_hash TEXT,
+        memory_hash TEXT,
+        memory_text TEXT,
+        topics_hash TEXT,
+        topics_json TEXT,
+        initial_system_instructions TEXT,
+        last_chat_id TEXT,
+        last_chat_name TEXT,
+        last_scope_key TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (session_record_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS session_chat_cursors (
+        session_record_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        scope_key TEXT NOT NULL,
+        last_seen_message_id TEXT,
+        last_seen_at_ms INTEGER,
+        seen_ids_json TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (session_record_id, chat_id, scope_key),
+        FOREIGN KEY (session_record_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
 
       CREATE TABLE IF NOT EXISTS logs (
         id TEXT PRIMARY KEY,
@@ -539,5 +598,135 @@ export class BotStore {
       ...(typeof row.session_id === 'string' && row.session_id ? { sessionId: row.session_id } : {}),
       message: String(row.message),
     }))
+  }
+
+  getSessionContextState(sessionRecordId: string): SessionContextState | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM session_context_state WHERE session_record_id = ?')
+      .get(sessionRecordId) as Record<string, unknown> | undefined
+    if (!row) return undefined
+    let topicsSnapshot: Record<string, TopicFileSnapshot> | undefined
+    if (typeof row.topics_json === 'string' && row.topics_json) {
+      try {
+        const parsed = JSON.parse(row.topics_json)
+        if (parsed && typeof parsed === 'object') {
+          topicsSnapshot = parsed as Record<string, TopicFileSnapshot>
+        }
+      } catch {
+        topicsSnapshot = undefined
+      }
+    }
+    return {
+      sessionRecordId: String(row.session_record_id),
+      ...(typeof row.rules_hash === 'string' && row.rules_hash ? { rulesHash: row.rules_hash } : {}),
+      ...(typeof row.soul_hash === 'string' && row.soul_hash ? { soulHash: row.soul_hash } : {}),
+      ...(typeof row.memory_hash === 'string' && row.memory_hash ? { memoryHash: row.memory_hash } : {}),
+      ...(typeof row.memory_text === 'string' ? { memoryText: row.memory_text } : {}),
+      ...(typeof row.topics_hash === 'string' && row.topics_hash ? { topicsHash: row.topics_hash } : {}),
+      ...(topicsSnapshot ? { topicsSnapshot } : {}),
+      ...(typeof row.initial_system_instructions === 'string' && row.initial_system_instructions
+        ? { initialSystemInstructions: row.initial_system_instructions }
+        : {}),
+      ...(typeof row.last_chat_id === 'string' && row.last_chat_id ? { lastChatId: row.last_chat_id } : {}),
+      ...(typeof row.last_chat_name === 'string' && row.last_chat_name ? { lastChatName: row.last_chat_name } : {}),
+      ...(typeof row.last_scope_key === 'string' && row.last_scope_key ? { lastScopeKey: row.last_scope_key } : {}),
+      updatedAt: String(row.updated_at),
+    }
+  }
+
+  upsertSessionContextState(state: Omit<SessionContextState, 'updatedAt'>): SessionContextState {
+    const now = new Date().toISOString()
+    this.db
+      .prepare(`
+        INSERT INTO session_context_state (
+          session_record_id, rules_hash, soul_hash, memory_hash, memory_text,
+          topics_hash, topics_json, initial_system_instructions,
+          last_chat_id, last_chat_name, last_scope_key, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_record_id) DO UPDATE SET
+          rules_hash = excluded.rules_hash,
+          soul_hash = excluded.soul_hash,
+          memory_hash = excluded.memory_hash,
+          memory_text = excluded.memory_text,
+          topics_hash = excluded.topics_hash,
+          topics_json = excluded.topics_json,
+          initial_system_instructions = excluded.initial_system_instructions,
+          last_chat_id = excluded.last_chat_id,
+          last_chat_name = excluded.last_chat_name,
+          last_scope_key = excluded.last_scope_key,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        state.sessionRecordId,
+        state.rulesHash ?? null,
+        state.soulHash ?? null,
+        state.memoryHash ?? null,
+        state.memoryText ?? null,
+        state.topicsHash ?? null,
+        state.topicsSnapshot ? JSON.stringify(state.topicsSnapshot) : null,
+        state.initialSystemInstructions ?? null,
+        state.lastChatId ?? null,
+        state.lastChatName ?? null,
+        state.lastScopeKey ?? null,
+        now,
+      )
+    return this.getSessionContextState(state.sessionRecordId)!
+  }
+
+  getSessionChatCursor(sessionRecordId: string, chatId: string, scopeKey: string): SessionChatCursor | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM session_chat_cursors WHERE session_record_id = ? AND chat_id = ? AND scope_key = ?')
+      .get(sessionRecordId, chatId, scopeKey) as Record<string, unknown> | undefined
+    if (!row) return undefined
+    let seenIds: string[] = []
+    if (typeof row.seen_ids_json === 'string' && row.seen_ids_json) {
+      try {
+        const parsed = JSON.parse(row.seen_ids_json)
+        if (Array.isArray(parsed)) {
+          seenIds = parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+        }
+      } catch {
+        seenIds = []
+      }
+    }
+    return {
+      sessionRecordId: String(row.session_record_id),
+      chatId: String(row.chat_id),
+      scopeKey: String(row.scope_key),
+      ...(typeof row.last_seen_message_id === 'string' && row.last_seen_message_id
+        ? { lastSeenMessageId: row.last_seen_message_id }
+        : {}),
+      ...(typeof row.last_seen_at_ms === 'number' && Number.isFinite(row.last_seen_at_ms)
+        ? { lastSeenAtMs: row.last_seen_at_ms }
+        : {}),
+      seenIds,
+      updatedAt: String(row.updated_at),
+    }
+  }
+
+  upsertSessionChatCursor(cursor: Omit<SessionChatCursor, 'updatedAt'>): SessionChatCursor {
+    const now = new Date().toISOString()
+    const dedupedSeenIds = [...new Set(cursor.seenIds.filter(Boolean))].slice(-MAX_CURSOR_SEEN_IDS)
+    this.db
+      .prepare(`
+        INSERT INTO session_chat_cursors (
+          session_record_id, chat_id, scope_key, last_seen_message_id, last_seen_at_ms, seen_ids_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_record_id, chat_id, scope_key) DO UPDATE SET
+          last_seen_message_id = excluded.last_seen_message_id,
+          last_seen_at_ms = excluded.last_seen_at_ms,
+          seen_ids_json = excluded.seen_ids_json,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        cursor.sessionRecordId,
+        cursor.chatId,
+        cursor.scopeKey,
+        cursor.lastSeenMessageId ?? null,
+        cursor.lastSeenAtMs ?? null,
+        JSON.stringify(dedupedSeenIds),
+        now,
+      )
+    return this.getSessionChatCursor(cursor.sessionRecordId, cursor.chatId, cursor.scopeKey)!
   }
 }

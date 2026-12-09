@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { homedir } from 'node:os'
+import { buildInstructionDelta } from '../bot/context-sync.ts'
 import { sanitizeOutboundReply, wrapUntrustedHistory } from '../bot/guardrails.ts'
-import { BotStore } from '../bot/store.ts'
+import { BotStore, type SessionContextState } from '../bot/store.ts'
 import { detectScopeOverlaps, evaluateScope, type IncomingFeishuMessage } from '../bot/scope.ts'
 import { BotWorkspaceManager } from '../bot/workspace.ts'
 import {
@@ -12,7 +13,13 @@ import {
   removeFeishuReaction,
   replyFeishuMessage,
 } from '../feishu/connector.ts'
-import { fetchFeishuMessageContext } from '../feishu/context.ts'
+import {
+  feishuContextScopeKey,
+  fetchFeishuMessageContextDetailed,
+  parseFeishuTimeMs,
+  type FeishuContextFetchResult,
+  type FeishuContextOptions,
+} from '../feishu/context.ts'
 import { feishuThreadKey } from '../feishu/events.ts'
 import { FeishuReceiverPool } from '../feishu/pool.ts'
 import { createNativeHarnesses } from '../harness/adapters.ts'
@@ -47,7 +54,12 @@ export interface FeishuAdapterOverrides {
   removeReaction?: typeof removeFeishuReaction
   listChats?: typeof listConnectorChats
   listMembers?: typeof listConnectorChatMembers
-  fetchContext?: typeof fetchFeishuMessageContext
+  fetchContext?: (
+    connector: FeishuConnectorConfig,
+    message: IncomingFeishuMessage,
+    messageCount?: number,
+    options?: FeishuContextOptions,
+  ) => Promise<string | FeishuContextFetchResult>
 }
 
 export interface RuntimeEvent {
@@ -87,7 +99,7 @@ export class BotRuntime extends EventEmitter {
       removeReaction: options?.feishuOps?.removeReaction ?? removeFeishuReaction,
       listChats: options?.feishuOps?.listChats ?? listConnectorChats,
       listMembers: options?.feishuOps?.listMembers ?? listConnectorChatMembers,
-      fetchContext: options?.feishuOps?.fetchContext ?? fetchFeishuMessageContext,
+      fetchContext: options?.feishuOps?.fetchContext ?? fetchFeishuMessageContextDetailed,
     }
     this.pool = new FeishuReceiverPool(paths, {
       onMessage: message => this.handleIncomingFeishuMessage(message, { waitForCompletion: false }),
@@ -729,6 +741,41 @@ export class BotRuntime extends EventEmitter {
     }
   }
 
+  private formatBoundScopeSwitchNote(
+    priorState: SessionContextState | undefined,
+    message: IncomingFeishuMessage,
+    scopeKey: string,
+    hasPriorScopeCursor: boolean,
+    sessionRecordId: string,
+  ): string | undefined {
+    if (!priorState?.lastChatId || !priorState.lastScopeKey) return undefined
+    const formatScope = (key: string) => (key === 'main' ? 'main chat' : `thread ${key.slice('thread:'.length)}`)
+
+    if (priorState.lastChatId !== message.chatId) {
+      const prevLabel = priorState.lastChatName ? `"${priorState.lastChatName}"` : priorState.lastChatId
+      return `switched from ${prevLabel}`
+    }
+
+    if (priorState.lastScopeKey === scopeKey) return undefined
+
+    // Direct continuation: Turn 1 in main chat (om_100) turned into a reply thread (rootId=om_100) on Turn 2.
+    if (priorState.lastScopeKey === 'main' && message.rootId) {
+      const completedTurns = this.store.listTurns(sessionRecordId).filter(t => t.status === 'completed')
+      const lastCompleted = completedTurns.at(-1)
+      if (lastCompleted && lastCompleted.feishuMessageId === message.rootId) {
+        return undefined
+      }
+    }
+
+    if (scopeKey === 'main') {
+      return `main chat — switched from ${formatScope(priorState.lastScopeKey)}`
+    }
+    if (hasPriorScopeCursor) {
+      return `switched back to ${formatScope(scopeKey)} from ${formatScope(priorState.lastScopeKey)}`
+    }
+    return `switched from ${formatScope(priorState.lastScopeKey)}`
+  }
+
   private async executeTurn(
     botId: string,
     connector: FeishuConnectorConfig,
@@ -778,17 +825,53 @@ export class BotRuntime extends EventEmitter {
         boundTarget?.command ?? (bot.harness.provider === targetHarness ? bot.harness.command : undefined)
       const home = boundTarget?.home ?? (bot.harness.provider === targetHarness ? bot.harness.home : undefined)
       const profile = await this.harnesses.resolveProfile(targetHarness, command, home)
-      const [instructions, recentContext] = await Promise.all([
-        this.workspaces.buildSystemInstructions(bot, botDir, {
-          cli: connector.cli,
-          chatId: message.chatId,
-          messageId: message.messageId,
-          ...(message.threadId ? { threadId: message.threadId } : {}),
-          ...(message.rootId ? { rootId: message.rootId } : {}),
-          ...(message.parentId ? { parentId: message.parentId } : {}),
-        }),
-        this.feishuOps.fetchContext(connector, message, bot.feishu.contextMessageCount).catch(() => ''),
+
+      const priorContextState = this.store.getSessionContextState(sessionRecordId)
+      const scopeKey = feishuContextScopeKey(message)
+      const existingCursor = this.store.getSessionChatCursor(sessionRecordId, message.chatId, scopeKey)
+      const currentChatName = this.resolveChatName(bot, connector.id, message.chatId, message.chatType)
+
+      const [snapshot, rawContextResult] = await Promise.all([
+        this.workspaces.buildInstructionSnapshot(bot, botDir, connector.cli),
+        this.feishuOps
+          .fetchContext(connector, message, bot.feishu.contextMessageCount, existingCursor ? { cursor: existingCursor } : undefined)
+          .catch(() => ''),
       ])
+
+      const fallbackAtMs = parseFeishuTimeMs(message.createTime)
+      const contextResult: FeishuContextFetchResult =
+        typeof rawContextResult === 'string'
+          ? {
+              text: rawContextResult,
+              latestMessageId: message.messageId,
+              ...(fallbackAtMs !== undefined ? { latestAtMs: fallbackAtMs } : {}),
+              seenMessageIds: [message.messageId],
+            }
+          : rawContextResult
+
+      const isFreshNativeSession = !session.bound && !session.nativeSessionId
+      const rebuildsSystemPromptOnResume = targetHarness === 'claude' || targetHarness === 'dsh'
+
+      let harnessInstructions: string | undefined
+      let promptContextBlock: string | undefined
+      let nextInitialSystemInstructions: string | undefined
+
+      if (isFreshNativeSession) {
+        // Scenario 1 (isolated) Turn 1: deliver full static instructions natively.
+        harnessInstructions = snapshot.fullText
+        nextInitialSystemInstructions = rebuildsSystemPromptOnResume ? snapshot.fullText : undefined
+      } else if (!priorContextState) {
+        // Scenario 2 (bound) Turn 1 (or pre-upgrade resumed session): Scheme A bridge context in user prompt
+        // so existing session system prompt & KV Cache remain 100% intact.
+        harnessInstructions = undefined
+        promptContextBlock = snapshot.bridgeText
+        nextInitialSystemInstructions = undefined
+      } else {
+        // Turn 2+ for both Scenario 1 and Scenario 2: preserve system prompt prefix and only tail-append diffs.
+        harnessInstructions = rebuildsSystemPromptOnResume ? priorContextState.initialSystemInstructions : undefined
+        promptContextBlock = buildInstructionDelta(priorContextState, snapshot)
+        nextInitialSystemInstructions = priorContextState.initialSystemInstructions
+      }
 
       const senderLabel = this.resolveUserName(bot, connector, message.senderOpenId, message.senderName)
       const metaParts = [
@@ -798,14 +881,27 @@ export class BotRuntime extends EventEmitter {
         ...(message.rootId ? [`root_id=${message.rootId}`] : []),
         ...(message.parentId ? [`parent_id=${message.parentId}`] : []),
       ]
+      const switchNote = session.bound
+        ? this.formatBoundScopeSwitchNote(priorContextState, message, scopeKey, Boolean(existingCursor), sessionRecordId)
+        : undefined
+      const switchSuffix = switchNote ? ` (${switchNote})` : ''
       const chatContext =
         message.chatType === 'p2p'
-          ? `[Feishu DM from ${senderLabel} | ${metaParts.join(', ')}]`
-          : `[Feishu Group "${session.chatName}" from ${senderLabel} | ${metaParts.join(', ')}]`
-      const wrappedContext = wrapUntrustedHistory(recentContext, bot.guardrails.isolateUntrustedHistory)
-      const prompt = wrappedContext
-        ? `${chatContext}\n\n${wrappedContext}\n\n[Current User Message]\n${message.text}`
-        : `${chatContext}\n${message.text}`
+          ? `[Feishu DM${switchSuffix} from ${senderLabel} | ${metaParts.join(', ')}]`
+          : `[Feishu Group "${currentChatName}"${switchSuffix} from ${senderLabel} | ${metaParts.join(', ')}]`
+      const wrappedContext = wrapUntrustedHistory(contextResult.text, bot.guardrails.isolateUntrustedHistory)
+
+      let prompt: string
+      if (promptContextBlock || wrappedContext) {
+        const parts: string[] = []
+        if (promptContextBlock) parts.push(promptContextBlock)
+        parts.push(chatContext)
+        if (wrappedContext) parts.push(wrappedContext)
+        parts.push(`[Current User Message]\n${message.text}`)
+        prompt = parts.join('\n\n')
+      } else {
+        prompt = `${chatContext}\n${message.text}`
+      }
 
       const result = await this.harnesses.runTurn({
         profile,
@@ -821,7 +917,7 @@ export class BotRuntime extends EventEmitter {
               }
             : undefined,
         permissionMode: bot.permissionMode,
-        instructions,
+        ...(harnessInstructions ? { instructions: harnessInstructions } : {}),
         prompt,
         signal: controller.signal,
         log: msg => this.log('info', msg, { botId, sessionId: sessionRecordId }),
@@ -845,6 +941,71 @@ export class BotRuntime extends EventEmitter {
       }
       const { replyMessageId, replyThreadId } = await this.feishuOps.reply(connector, message.messageId, replyText, turnId)
       this.store.recordThreadRefs(botId, message.chatId, sessionRecordId, [replyMessageId, replyThreadId])
+
+      // Commit context hashes & chat cursor only after turn execution succeeded so failed turns retry cleanly.
+      this.store.upsertSessionContextState({
+        sessionRecordId,
+        rulesHash: snapshot.rulesHash,
+        soulHash: snapshot.soulHash,
+        memoryHash: snapshot.memoryHash,
+        memoryText: snapshot.memoryText,
+        topicsHash: snapshot.topicsHash,
+        topicsSnapshot: snapshot.topicsSnapshot,
+        initialSystemInstructions: nextInitialSystemInstructions,
+        lastChatId: message.chatId,
+        lastChatName: currentChatName,
+        lastScopeKey: scopeKey,
+      })
+
+      const nextSeenIds = [
+        ...(existingCursor?.seenIds ?? []),
+        ...contextResult.seenMessageIds,
+        message.messageId,
+        ...(replyMessageId ? [replyMessageId] : []),
+      ]
+      const candidateTimes = [existingCursor?.lastSeenAtMs, contextResult.latestAtMs, fallbackAtMs].filter(
+        (t): t is number => typeof t === 'number' && Number.isFinite(t),
+      )
+      const nextLastSeenAtMs = candidateTimes.length > 0 ? Math.max(...candidateTimes) : undefined
+      const nextLastSeenMessageId = replyMessageId || contextResult.latestMessageId || message.messageId
+
+      this.store.upsertSessionChatCursor({
+        sessionRecordId,
+        chatId: message.chatId,
+        scopeKey,
+        lastSeenMessageId: nextLastSeenMessageId,
+        ...(nextLastSeenAtMs !== undefined ? { lastSeenAtMs: nextLastSeenAtMs } : {}),
+        seenIds: nextSeenIds,
+      })
+
+      // When replying to a main-chat/DM message, Feishu turns that message into a thread root on follow-ups.
+      // Seed the new thread scope cursor so Turn 2 inside that reply thread does not re-fetch Turn 1.
+      if (scopeKey === 'main') {
+        const seededThreadKey = `thread:${message.messageId}`
+        if (!this.store.getSessionChatCursor(sessionRecordId, message.chatId, seededThreadKey)) {
+          this.store.upsertSessionChatCursor({
+            sessionRecordId,
+            chatId: message.chatId,
+            scopeKey: seededThreadKey,
+            lastSeenMessageId: nextLastSeenMessageId,
+            ...(nextLastSeenAtMs !== undefined ? { lastSeenAtMs: nextLastSeenAtMs } : {}),
+            seenIds: [message.messageId, ...(replyMessageId ? [replyMessageId] : [])],
+          })
+        }
+        if (replyThreadId && replyThreadId !== message.messageId) {
+          const altThreadKey = `thread:${replyThreadId}`
+          if (!this.store.getSessionChatCursor(sessionRecordId, message.chatId, altThreadKey)) {
+            this.store.upsertSessionChatCursor({
+              sessionRecordId,
+              chatId: message.chatId,
+              scopeKey: altThreadKey,
+              lastSeenMessageId: nextLastSeenMessageId,
+              ...(nextLastSeenAtMs !== undefined ? { lastSeenAtMs: nextLastSeenAtMs } : {}),
+              seenIds: [message.messageId, ...(replyMessageId ? [replyMessageId] : [])],
+            })
+          }
+        }
+      }
 
       const latest = this.store.getSessionById(sessionRecordId)
       this.store.updateSession(sessionRecordId, {
