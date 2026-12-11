@@ -60,7 +60,7 @@ npm install -g @larksuite/cli
 - 强制设置 `strict-mode: bot`，防止以个人用户身份越权发消息；
 - 自动校验 `/open-apis/bot/v3/info` 并读取机器人的 `open_id`。
 
-> **已有本地脚本？** 如果你此前在 `go-superagent` 中已经初始化过 `~/.local/bin/lark-superagent-xxx`，直接切换到「导入已有本地 CLI」标签页填入绝对路径即可一键复用。
+> **已有本地脚本？** 如果你本机已经初始化过自定义的 `lark-cli` 包装脚本（如 `~/.local/bin/lark-bot-xxx`），直接切换到「导入已有本地 CLI」标签页填入绝对路径即可一键复用。
 
 ### 步骤 4：一键开启临时长连接并发布
 1. 在刚接入的飞书机器人卡片上点击 **「开启临时长连接」**，等待状态变为 **「临时长连接就绪」**（有效期 5 分钟）。

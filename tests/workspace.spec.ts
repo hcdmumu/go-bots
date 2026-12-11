@@ -23,11 +23,11 @@ describe('BotWorkspaceManager', () => {
   })
 
   it('creates unlimited bots with Orca folder layout and default full-access permission', async () => {
-    const a = await manager.createBot({ name: 'EC-DW-Master', description: '数据基建助手' })
-    const b = await manager.createBot({ name: 'EC-DW-Master', description: '第二个同名助手' })
+    const a = await manager.createBot({ name: 'Demo-Master', description: '数据基建助手' })
+    const b = await manager.createBot({ name: 'Demo-Master', description: '第二个同名助手' })
 
-    expect(a.config.slug).toBe('ec-dw-master')
-    expect(b.config.slug).toBe('ec-dw-master-2')
+    expect(a.config.slug).toBe('demo-master')
+    expect(b.config.slug).toBe('demo-master-2')
     expect(a.config.permissionMode).toBe('full-access')
     expect(a.config.active).toBe(true)
     expect(a.config.sessionPolicy.mode).toBe('isolated')

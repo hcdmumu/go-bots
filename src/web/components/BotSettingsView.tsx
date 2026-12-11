@@ -912,7 +912,7 @@ export function BotSettingsView({
                         <input
                           className="input"
                           style={{ flex: 1 }}
-                          placeholder="如：SIF 主研发会话 / 线上巡检专用"
+                          placeholder="如：主研发会话 / 线上巡检专用"
                           value={draft.sessionPolicy.boundSession.name ?? ''}
                           onChange={e =>
                             patchDraft(prev => ({

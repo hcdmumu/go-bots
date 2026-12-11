@@ -406,7 +406,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
                 <div>
                   <div className="row-title">复用本机已有的 lark-cli 包装脚本</div>
                   <div className="row-desc">
-                    如果你之前在 go-superagent 创建过包装脚本（如 <code>~/.local/bin/lark-superagent-xxx</code>），直接粘贴绝对路径即可零配置导入。
+                    如果你本机已有自定义 <code>lark-cli</code> 包装脚本（如 <code>~/.local/bin/lark-bot-xxx</code>），直接粘贴绝对路径即可零配置导入。
                   </div>
                 </div>
                 <div className="grid-2">
@@ -414,7 +414,7 @@ export function FeishuConnectorsView({ connectors, larkCli, guide, onChanged }: 
                     <label className="field-label">包装脚本绝对路径 *</label>
                     <input
                       className="input mono"
-                      placeholder="/Users/you/.local/bin/lark-superagent-feature"
+                      placeholder="/Users/you/.local/bin/lark-bot-demo"
                       value={importCli}
                       onChange={e => setImportCli(e.target.value)}
                       required

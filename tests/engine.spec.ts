@@ -77,7 +77,7 @@ describe('BotRuntime engine', () => {
         listMembers: async () => [],
         fetchContext: async (_connector, _message, count = 10) => {
           contextCounts.push(count)
-          return count === 0 ? '' : '[Recent Feishu Chat History]\n[2026-12-08 17:50] 叶林飞 (om_prev): 上一条消息内容'
+          return count === 0 ? '' : '[Recent Feishu Chat History]\n[2026-12-08 17:50] Alice (om_prev): 上一条消息内容'
         },
       },
     })
@@ -701,7 +701,7 @@ describe('BotRuntime engine', () => {
         allowDm: false,
         allowOtherGroups: false,
         groups: [
-          { chatId: 'oc_b1', name: 'SIF Group', trigger: 'mention' },
+          { chatId: 'oc_b1', name: 'Alpha Group', trigger: 'mention' },
           { chatId: 'oc_b2', name: 'Ops Group', trigger: 'mention' },
         ],
         whoCanAsk: { mode: 'only_owner', ownerOpenId: 'ou_me', whitelist: [] },
@@ -795,7 +795,7 @@ describe('BotRuntime engine', () => {
     expect(bTurn4.prompt).toContain('verified in staging')
     expect(fetchCalls[6]?.hasCursor).toBe(true)
 
-    // Bound Turn 5: cross-group switch to Ops Group -> uses Ops Group name + switched from "SIF Group" + fresh cursor
+    // Bound Turn 5: cross-group switch to Ops Group -> uses Ops Group name + switched from "Alpha Group" + fresh cursor
     await testRuntime.handleIncomingFeishuMessage({
       connectorId: 'feishu-shared',
       appId: 'cli_test123',
@@ -810,7 +810,7 @@ describe('BotRuntime engine', () => {
       createTime: '2026-12-09T17:30:00.000Z',
     })
     const bTurn5 = turnsLog[7]!
-    expect(bTurn5.prompt).toContain('Feishu Group "Ops Group" (switched from "SIF Group")')
+    expect(bTurn5.prompt).toContain('Feishu Group "Ops Group" (switched from "Alpha Group")')
     expect(fetchCalls[7]?.hasCursor).toBe(false)
 
     // --- Claude Isolated Session: freezes Turn 1 system instructions on Turn 2+ to keep KV Cache intact ---

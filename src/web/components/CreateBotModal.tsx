@@ -76,7 +76,7 @@ export function CreateBotModal({ harnesses, onClose, onCreate }: Props) {
             <label className="field-label">Bot 名称 *</label>
             <input
               className="input"
-              placeholder="例如：EC-DW-Master 或 研发值班助手"
+              placeholder="例如：代码助手 或 研发值班助手"
               value={name}
               onChange={e => setName(e.target.value)}
               autoFocus

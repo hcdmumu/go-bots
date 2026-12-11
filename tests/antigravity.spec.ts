@@ -43,9 +43,9 @@ describe('Antigravity native session checks', () => {
     db.prepare(
       'INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status, app_data_dir) VALUES (?, ?, ?, ?, ?)',
     ).run(
-      '7ee6892e-4025-4630-9b6c-1ff4c846e3fb',
+      '22222222-2222-4222-8222-222222222222',
       'Who Are You',
-      JSON.stringify(['file:///Users/demo/default-bots', 'file:///Users/demo/ec_dw']),
+      JSON.stringify(['file:///Users/demo/default-bots', 'file:///Users/demo/sample-project']),
       'CASCADE_RUN_STATUS_IDLE',
       'antigravity',
     )
@@ -53,10 +53,10 @@ describe('Antigravity native session checks', () => {
 
     // No conversations/<id>.pb or brain/<id> on disk yet, yet checkAntigravity should succeed immediately
     await expect(
-      checkAntigravity(profile, '7ee6892e-4025-4630-9b6c-1ff4c846e3fb', '/Users/demo/ec_dw'),
+      checkAntigravity(profile, '22222222-2222-4222-8222-222222222222', '/Users/demo/sample-project'),
     ).resolves.toBeUndefined()
 
-    const meta = await detectNativeSessionMeta(profile, '7ee6892e-4025-4630-9b6c-1ff4c846e3fb')
+    const meta = await detectNativeSessionMeta(profile, '22222222-2222-4222-8222-222222222222')
     expect(meta).toEqual({
       directory: '/Users/demo/default-bots',
       title: 'Who Are You',
@@ -97,7 +97,7 @@ describe('Antigravity native session checks', () => {
   })
 
   it('prefers full transcript_full.jsonl over truncated transcript.jsonl when previewing Antigravity sessions', async () => {
-    const sid = 'c3473b72-1a33-4e49-8265-a13aac26d3df'
+    const sid = '33333333-3333-4333-8333-333333333333'
     const logsDir = join(root, 'antigravity-cli', 'brain', sid, '.system_generated', 'logs')
     mkdirSync(logsDir, { recursive: true })
     mkdirSync(join(home, 'brain', sid), { recursive: true })

@@ -6,7 +6,7 @@
 
 | 文档 | 适用场景 / 回答的问题 |
 | --- | --- |
-| [architecture.md](architecture.md) | 整体架构、与 `go-superagent` 的区别、消息如何从飞书到达 Bot、多 Bot 共享飞书连接器的分流与并发队列 |
+| [architecture.md](architecture.md) | 整体架构、消息如何从飞书到达 Bot、多 Bot 共享飞书连接器的分流与并发队列 |
 | [bot-workspace.md](bot-workspace.md) | Bot 文件夹结构（`SOUL.md`、`MEMORY.md`、`memory/*.md`、`AGENTS.md`、`CLAUDE.md`、`bot.json`）及 Bot 自主更新记忆的规范 |
 | [feishu-setup.md](feishu-setup.md) | 飞书机器人极简接入流程、必需权限清单与批量导入 JSON、临时长连接机制、接收范围（群/私聊）与 `Who can ask` 白名单规则 |
 | [harnesses-and-permissions.md](harnesses-and-permissions.md) | `Antigravity`、`Codex`、`Claude Code`、`DSH` 的运行方式、模型/思考强度配置、三档权限（默认 `full-access`）精确映射 |

@@ -25,13 +25,13 @@ describe('context-sync & incremental Feishu context', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('builds pure static instructions with SuperAgent-style on-demand fetch guidance and computes deltas', async () => {
-    const { config, dir } = await manager.createBot({ name: 'SIF Helper' })
-    await manager.writeBotFile(config.id, 'SOUL.md', '# SIF Helper\nAlways check logs first.\n')
-    await manager.writeBotFile(config.id, 'MEMORY.md', '# Memory\n- 2026-12-08: Default cluster is ali-sz\n')
+  it('builds pure static instructions with on-demand fetch guidance and computes deltas', async () => {
+    const { config, dir } = await manager.createBot({ name: 'Demo Helper' })
+    await manager.writeBotFile(config.id, 'SOUL.md', '# Demo Helper\nAlways check logs first.\n')
+    await manager.writeBotFile(config.id, 'MEMORY.md', '# Memory\n- 2026-12-08: Default cluster is us-west-1\n')
     await manager.writeBotFile(config.id, 'memory/deploy.md', '# Deploy\n- Use blue/green\n')
 
-    const snap1 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-yebot')
+    const snap1 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-demo')
     expect(snap1.rulesText).toContain('Feishu Context, On-Demand Fetch & Clarification')
     expect(snap1.rulesText).toContain('Ambiguous references')
     expect(snap1.rulesText).toContain('Placeholders are not contents')
@@ -39,7 +39,7 @@ describe('context-sync & incremental Feishu context', () => {
     expect(snap1.rulesText).toContain('--chat-id <chat_id>')
     expect(snap1.bridgeText).toContain('[Bot Bridge Context')
     expect(snap1.bridgeText).toContain('Always check logs first.')
-    expect(snap1.bridgeText).toContain('Default cluster is ali-sz')
+    expect(snap1.bridgeText).toContain('Default cluster is us-west-1')
 
     const state1: SessionContextState = {
       sessionRecordId: 'sess-1',
@@ -54,19 +54,19 @@ describe('context-sync & incremental Feishu context', () => {
     }
 
     // Nothing changed -> 0 bytes delta
-    const snap1Again = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-yebot')
+    const snap1Again = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-demo')
     expect(buildInstructionDelta(state1, snap1Again)).toBeUndefined()
 
     // Small MEMORY.md edit + topic file change -> line-level diffs
     await manager.writeBotFile(
       config.id,
       'MEMORY.md',
-      '# Memory\n- 2026-12-08: Default cluster is ali-sz\n- 2026-12-09: Always report P50 and P95\n',
+      '# Memory\n- 2026-12-08: Default cluster is us-west-1\n- 2026-12-09: Always report P50 and P95\n',
     )
     await manager.writeBotFile(config.id, 'memory/deploy.md', '# Deploy\n- Use blue/green\n- Notify QA first\n')
     await manager.writeBotFile(config.id, 'memory/alerts.md', '# Alerts\n- Watch 5xx spike\n')
 
-    const snap2 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-yebot')
+    const snap2 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-demo')
     const delta2 = buildInstructionDelta(state1, snap2)
     expect(delta2).toBeDefined()
     expect(delta2).toContain('MEMORY.md changed')
@@ -76,7 +76,7 @@ describe('context-sync & incremental Feishu context', () => {
     expect(delta2).toContain('New: memory/alerts.md, read it if relevant')
 
     // SOUL.md edit -> replacement notice
-    await manager.writeBotFile(config.id, 'SOUL.md', '# SIF Helper\nBe extra concise.\n')
+    await manager.writeBotFile(config.id, 'SOUL.md', '# Demo Helper\nBe extra concise.\n')
     const state2: SessionContextState = {
       ...state1,
       memoryHash: snap2.memoryHash,
@@ -84,7 +84,7 @@ describe('context-sync & incremental Feishu context', () => {
       topicsHash: snap2.topicsHash,
       topicsSnapshot: snap2.topicsSnapshot,
     }
-    const snap3 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-yebot')
+    const snap3 = await manager.buildInstructionSnapshot(config, dir, 'lark-cli-demo')
     const delta3 = buildInstructionDelta(state2, snap3)
     expect(delta3).toContain('[Your SOUL.md was updated')
     expect(delta3).toContain('Be extra concise.')
